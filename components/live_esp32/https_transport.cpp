@@ -1,4 +1,5 @@
 #include "https_transport.hpp"
+#include "api_endpoint.hpp"
 #include "esp_crt_bundle.h"
 #include "esp_log.h"
 #include "esp_transport_ssl.h"
@@ -7,6 +8,15 @@
 #include <sys/socket.h>
 
 namespace live_https {
+namespace {
+Endpoint endpoint;
+}
+bool configure_endpoint(const char *base_url) {
+  return endpoint.parse(base_url);
+}
+const char *offer_url(bool preparing) {
+  return preparing ? endpoint.connections.c_str() : endpoint.sessions.c_str();
+}
 bool TlsTransport::begin() {
   handle = esp_transport_ssl_init();
   if (!handle)
@@ -21,7 +31,8 @@ int TlsTransport::poll() {
   // TLS advances without blocking. IDF's initial DNS/TCP step may block and
   // uses the full connection deadline (short TCP select timeouts can lose the
   // pending fd set in IDF 5.5.2). All of this runs off the GUI/event tasks.
-  return esp_transport_connect_async(handle, HOST, 443, 30000);
+  return esp_transport_connect_async(handle, endpoint.host.c_str(), endpoint.port,
+                                     30000);
 }
 bool TlsTransport::healthy() {
   // No HTTP has been sent, so incoming data or EOF makes this idle connection
@@ -45,7 +56,7 @@ esp_transport_handle_t inner(esp_transport_handle_t wrapper) {
   return static_cast<esp_transport_handle_t>(esp_transport_get_context_data(wrapper));
 }
 int connect(esp_transport_handle_t wrapper, const char *host, int port, int timeout) {
-  if (strcmp(host, HOST) || port != 443)
+  if (endpoint.host != host || port != endpoint.port)
     return -1;
   // The handshake is finished. Restore blocking I/O and request timeouts for
   // esp_http_client's synchronous streaming API without reconnecting TLS.

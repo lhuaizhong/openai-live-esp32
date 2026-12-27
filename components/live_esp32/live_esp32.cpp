@@ -942,8 +942,7 @@ esp_transport_handle_t take_preconnection() {
 bool https_offer(const std::vector<char> &body, std::vector<char> &answer,
                  size_t &received, int &code) {
   esp_http_client_config_t http{};
-  http.url = preparing ? "https://api.openai.com/v1/live/connections"
-                       : "https://api.openai.com/v1/live/sessions";
+  http.url = live_https::offer_url(preparing);
   http.crt_bundle_attach = esp_crt_bundle_attach;
   http.timeout_ms = preparing ? 6000 : 30000;
   http.buffer_size = 4096;
@@ -1038,6 +1037,11 @@ bool https_offer(const std::vector<char> &body, std::vector<char> &answer,
     esp_transport_destroy(warm_transport);
   std::fill(bearer.begin(), bearer.end(), '\0');
   ESP_LOGI(TAG, "Live HTTP %d, response bytes=%d", code, total);
+  if (!preparing) {
+    portENTER_CRITICAL(&status_lock);
+    status.signaling_http_status = code;
+    portEXIT_CRITICAL(&status_lock);
+  }
   if (result != ESP_OK || code != 201) {
     // Do not print partial SDP, ticket IDs or credentials in an error body.
     bool unavailable = false;
@@ -1197,7 +1201,7 @@ bool prepare_transport(uint32_t network) {
   cfg.wake_on_speech = config.wake_on_speech;
   cfg.idle_timeout_s = config.idle_timeout_s;
   cfg.responses_tools_json = tools_json.empty() ? nullptr : tools_json.c_str();
-  cfg.voice = "marin";
+  cfg.voice = config.voice ? config.voice : "marin";
   cfg.instructions =
       config.responses_web_search
           ? "You are a friendly voice assistant on a small handheld device. "
@@ -1574,6 +1578,7 @@ cleanup:
   portENTER_CRITICAL(&status_lock);
   status.active = false;
   status.standby = false;
+  status.session_failed = failed.load();
   status.busy = false;
   status.network_required = false;
   portEXIT_CRITICAL(&status_lock);
@@ -1890,7 +1895,10 @@ esp_err_t live_esp32_init(const live_esp32_config_t *cfg) {
   if (bool(cfg->execute_tool) != bool(cfg->tools_json) ||
       !live_tools::configure(cfg->tools_json, cfg->capture_photo, tools_json))
     return ESP_ERR_INVALID_ARG;
+  if (!cfg->exchange_sdp && !live_https::configure_endpoint(cfg->base_url))
+    return ESP_ERR_INVALID_ARG;
   config = *cfg;
+  config.base_url = nullptr; // The endpoint owns the parsed URLs.
   if (!config.model)
     config.model = LIVE_DEFAULT_MODEL;
   if (!tools_json.empty()) {

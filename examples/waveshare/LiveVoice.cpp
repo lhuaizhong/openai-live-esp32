@@ -259,6 +259,7 @@ LiveVoice::LiveVoice()
 bool LiveVoice::init() {
   live_esp32_config_t cfg{};
   cfg.api_key = LIVE_API_KEY;
+  cfg.base_url = LIVE_BASE_URL;
   cfg.model = LIVE_MODEL;
   cfg.wake_on_speech = true;
   cfg.idle_timeout_s = 30;

@@ -132,6 +132,7 @@ extern "C" void app_main() {
   stackchan::init();
   static live_esp32_config_t config{};
   config.api_key = LIVE_API_KEY;
+  config.base_url = LIVE_BASE_URL;
   config.model = LIVE_MODEL;
   config.instant_connect = true;
   config.capture_video = stackchan::capture_video;

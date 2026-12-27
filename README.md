@@ -9,9 +9,9 @@ on supported ESP32 boards. The project has two parts.
 1. **Core SDK:** a portable C protocol library and an ESP-IDF WebRTC/Opus adapter.
 2. **Device examples:** a native Live Voice app for the **Waveshare
    ESP32-S3-Touch-AMOLED-1.8 V2**, integrated into its Brookesia launcher,
-   standalone apps for the round **Waveshare ESP32-S3-Touch-AMOLED-1.75** and
-   **M5Stack CoreS3 LITE**, and a screenless **Sonatino**
-   headset example, plus **M5Stack StackChan** with camera/servos and
+   standalone apps for the round **Waveshare ESP32-S3-Touch-AMOLED-1.75**,
+   **M5Stack CoreS3 LITE**, and **Xingzhi Cube 0.96 OLED Wi-Fi**, a screenless
+   **Sonatino** headset example, plus **M5Stack StackChan** with camera/servos and
    **ESP-Mosaico** with camera, interaction module, and sensors.
 
 **Watch: Running Voice Models on ESP32** — an 80-second demo on the Waveshare device.
@@ -57,12 +57,14 @@ The example apps initialize `live_esp32_config_t` in
 [`main.cpp`](examples/waveshare_round/main/main.cpp) (round Waveshare),
 [`main.cpp`](examples/m5stack/main/main.cpp) (M5Stack),
 [`main.cpp`](examples/stackchan/main/main.cpp) (StackChan),
+[`main.cpp`](examples/xingzhi/main/main.cpp) (Xingzhi Cube),
 [`main.cpp`](examples/mosaico/main/main.cpp) (Mosaico), or
 [`main.cpp`](examples/sonatino/main/main.cpp) (Sonatino). Set these fields before
 calling `live_esp32_init()`:
 
 | Setting | Configuration | Example configuration |
 | --- | --- | --- |
+| API base URL | `base_url` | Set `LIVE_BASE_URL` before preparation, e.g. `https://gateway.example/v1`. The SDK appends `/live/sessions` or `/live/connections` and uses the same host and port for TLS preconnection. A bare HTTPS origin uses `/v1`. |
 | Frontend instructions | `instructions` | Your board-specific system prompt; `NULL` keeps the adapter default |
 | Startup greeting | `greeting` | Optional spoken welcome of up to 256 bytes, sent once inference is awake |
 | Instant Connect | `instant_connect` | Off by default. Set to `true` with preconnection enabled to prepare the WebRTC offer before Start |
@@ -101,10 +103,10 @@ An optional `greeting` is submitted once after the session is active using
 `session.commentary.append`, without a delegated backend call. The model may
 paraphrase it, and the user can interrupt. A new connection gets a new greeting;
 an ambiguous send failure is not retried. The cinema example opts into this.
-The voice name remains a shared adapter setting (`cfg.voice` in
-[`live_esp32.cpp`](components/live_esp32/live_esp32.cpp)); when using the portable
-C library directly, set `live_config_t.instructions` and `live_config_t.voice`.
-Rebuild and flash after changing settings.
+Set `live_esp32_config_t.voice` to choose the output voice (default `marin`).
+With the portable C library, set `live_config_t.instructions` and `live_config_t.voice`.
+The [Xingzhi web console](examples/xingzhi/README.md) lets you change these
+settings at [xiaozhi.local](http://xiaozhi.local/) and save them on the device.
 
 Boards can opt into `capture_photo` and/or declare function tools through
 `live_esp32_config_t.tools_json` with an `execute_tool` callback. The adapter
@@ -130,9 +132,10 @@ python tools/prepare_voice.py \
 
 Use [`prepare_waveshare_round.py`](tools/prepare_waveshare_round.py),
 [`prepare_m5stack.py`](tools/prepare_m5stack.py),
+[`prepare_xingzhi.py`](tools/prepare_xingzhi.py),
 [`prepare_stackchan.py`](tools/prepare_stackchan.py), or
-[`prepare_sonatino.py`](tools/prepare_sonatino.py) for those boards; each also
-require `--wifi-file`, as shown in their device guides. All five scripts accept
+[`prepare_sonatino.py`](tools/prepare_sonatino.py) for those boards. Each requires
+`--wifi-file`, as shown in the device guides. All these scripts accept
 `OPENAI_API_KEY` from the environment instead of `--key-file`. Change the model
 environment variables above to use other models available to your account,
 then rerun preparation, build, and flash using the chosen device guide.
@@ -180,6 +183,7 @@ uses 240 ms. See each device guide for its validation status.
 | M5Stack StackChan (K151) | CoreS3 microphones/speaker/camera and LCD; feedback pan/tilt servos | Short power press, Instant Connect, speech wake, live camera and head movement | [StackChan guide](examples/stackchan/README.md) |
 | M5Stack StackChan Cinema (K151, separate example) | Silent SD-card films with on-device semantic search, plus the same voice/camera/motion tools | Touch the film to reveal Start/Stop; transcript-driven scenes | [Cinema guide](examples/stackchan_cinema/README.md) |
 | ESP-Mosaico (ESP32-S31) | Microphone/speaker, 480 × 480 AMOLED, camera and interaction modules, IMU and haptics | Touch/AI/left-button Start/Stop; right-button mute; voice-directed camera, sensors, lights and infrared | [Mosaico guide](examples/mosaico/README.md) |
+| Nologo Xingzhi Cube 0.96 OLED Wi-Fi (experimental) | Separate I²S microphone and speaker, 128 × 64 SSD1306 | BOOT toggles a call, volume buttons, USB commands | [Xingzhi guide](examples/xingzhi/README.md) |
 | Sonatino 3.1.x | External CTIA headset with mic; no display | BOOT release starts while idle; RESET reboots; USB `live stop` closes gracefully | [Sonatino guide](examples/sonatino/README.md) |
 
 Sonatino requires its external antenna. Its BOOT button shares the audio clock

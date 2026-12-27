@@ -99,6 +99,7 @@ extern "C" void app_main() {
   board::audio_init();
   static live_esp32_config_t config{};
   config.api_key = LIVE_API_KEY;
+  config.base_url = LIVE_BASE_URL;
   config.model = LIVE_MODEL;
   config.wake_on_speech = true;
   config.idle_timeout_s = 30;

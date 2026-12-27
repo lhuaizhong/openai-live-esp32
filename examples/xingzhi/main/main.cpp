@@ -1,0 +1,240 @@
+#include "Board.hpp"
+#include "BootButton.hpp"
+#include "Console.hpp"
+#include "NetworkSettings.hpp"
+#include "driver/gpio.h"
+#include "driver/usb_serial_jtag.h"
+#include "esp_app_desc.h"
+#include "esp_log.h"
+#include "esp_system.h"
+#include "esp_timer.h"
+#include "nvs.h"
+#include "nvs_flash.h"
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <ctime>
+#include <sys/time.h>
+
+namespace {
+constexpr const char *TAG = "XingzhiLive";
+constexpr const char *network_namespace = "cube_network";
+constexpr const char *network_key = "ipv4";
+
+board::WifiIPv4 read_network() {
+  board::WifiIPv4 settings{};
+  nvs_handle_t handle;
+  auto result = nvs_open(network_namespace, NVS_READONLY, &handle);
+  if (result == ESP_ERR_NVS_NOT_FOUND)
+    return {};
+  if (result == ESP_OK) {
+    size_t size = sizeof(settings);
+    result = nvs_get_blob(handle, network_key, &settings, &size);
+    nvs_close(handle);
+    if (result == ESP_ERR_NVS_NOT_FOUND)
+      return {};
+    if (result == ESP_OK && size == sizeof(settings) &&
+        board::valid_ipv4(settings))
+      return settings;
+  }
+  ESP_LOGW(TAG, "Invalid saved IPv4 settings, using DHCP");
+  return {};
+}
+
+esp_err_t save_network(const char *addresses) {
+  live_esp32_status_t state{};
+  live_esp32_status(&state);
+  if (state.busy || state.active)
+    return ESP_ERR_INVALID_STATE;
+  board::WifiIPv4 settings{};
+  if (addresses && !board::parse_ipv4(addresses, settings)) {
+    ESP_LOGW(TAG, "Usage: live ip IP MASK GATEWAY DNS [BACKUP_DNS]");
+    return ESP_ERR_INVALID_ARG;
+  }
+  auto result = console::save_ip(settings);
+  if (result == ESP_OK) {
+    ESP_LOGI(TAG, "Saved %s, restarting", addresses ? "static IPv4" : "DHCP");
+    vTaskDelay(pdMS_TO_TICKS(150));
+    esp_restart();
+  }
+  return result;
+}
+
+void command(const char *line) {
+  esp_err_t result = ESP_OK;
+  if (!strcmp(line, "live start"))
+    result = board::wifi_ready() ? live_esp32_start() : ESP_ERR_INVALID_STATE;
+  else if (!strcmp(line, "live stop"))
+    live_esp32_stop();
+  else if (!strcmp(line, "live mute"))
+    live_esp32_mute(true);
+  else if (!strcmp(line, "live unmute"))
+    live_esp32_mute(false);
+  else if (!strcmp(line, "live audio-test"))
+    result = live_esp32_audio_test();
+  else if (!strcmp(line, "live jitter-test"))
+    result = live_esp32_jitter_test();
+  else if (!strcmp(line, "live peer-test"))
+    result = live_esp32_peer_test();
+  else if (!strcmp(line, "live timing"))
+    live_esp32_log_startup();
+  else if (!strcmp(line, "live diagnostics")) {
+    live_esp32_log_diagnostics();
+  } else if (!strcmp(line, "live web")) {
+    console::show_access();
+    ESP_LOGI(TAG, "AP=%s PASS=%s ADMIN=%s", console::setting("ap"),
+             console::setting("apKey"), console::setting("admin"));
+  } else if (!strcmp(line, "live web-import"))
+    result = console::import_defaults();
+  else if (!strcmp(line, "live ip"))
+    board::wifi_ip_status();
+  else if (!strncmp(line, "live ip ", 8))
+    result = save_network(line + 8);
+  else if (!strcmp(line, "live dhcp"))
+    result = save_network(nullptr);
+  else if (!strcmp(line, "live wifi-next"))
+    board::wifi_next();
+  else if (!strcmp(line, "live status")) {
+    live_esp32_status_t state{};
+    live_esp32_status(&state);
+    ESP_LOGI(TAG,
+             "busy=%d active=%d status=%s session=%s tx=%lu rx=%lu mic=%lu "
+             "played=%lu txdrop=%lu rxdrop=%lu starvation=%lu rebuffer=%lu",
+             state.busy, state.active, state.status, state.session_id,
+             (unsigned long)state.sent_packets,
+             (unsigned long)state.received_packets,
+             (unsigned long)state.mic_peak, (unsigned long)state.played_samples,
+             (unsigned long)state.tx_queue_drops,
+             (unsigned long)state.rx_queue_drops,
+             (unsigned long)state.speaker_dma_empty_events,
+             (unsigned long)state.playout_rebuffers);
+    board::wifi_status();
+  } else if (!strcmp(line, "live transcripts")) {
+    live_transcript_t transcript{};
+    live_esp32_transcripts(&transcript);
+    for (unsigned i = 0; i < transcript.count; ++i) {
+      const auto &block = transcript.blocks[i];
+      ESP_LOGI(TAG, "%s: %s",
+               block.speaker == LIVE_SPEAKER_USER ? "User" : "Assistant",
+               block.text);
+    }
+  } else if (!strncmp(line, "live volume ", 12)) {
+    const char *digits = line + 12;
+    if (!*digits || strspn(digits, "0123456789") != strlen(digits) ||
+        strtoul(digits, nullptr, 10) > 100)
+      result = ESP_ERR_INVALID_ARG;
+    else
+      board::audio_volume(strtoul(digits, nullptr, 10));
+  } else {
+    ESP_LOGW(TAG, "Unknown command");
+    return;
+  }
+  if (result != ESP_OK)
+    ESP_LOGW(TAG, "Command failed: %s", esp_err_to_name(result));
+}
+constexpr gpio_num_t power = GPIO_NUM_21, charging = GPIO_NUM_38;
+constexpr gpio_num_t boot = GPIO_NUM_0, up = GPIO_NUM_40, down = GPIO_NUM_39;
+
+void init_pins() {
+  ESP_ERROR_CHECK(gpio_set_level(power, 1));
+  ESP_ERROR_CHECK(gpio_set_direction(power, GPIO_MODE_OUTPUT));
+  gpio_config_t inputs{};
+  inputs.mode = GPIO_MODE_INPUT;
+  inputs.pin_bit_mask = 1ULL << charging;
+  ESP_ERROR_CHECK(gpio_config(&inputs));
+  inputs.pin_bit_mask = (1ULL << boot) | (1ULL << up) | (1ULL << down);
+  inputs.pull_up_en = GPIO_PULLUP_ENABLE;
+  ESP_ERROR_CHECK(gpio_config(&inputs));
+}
+
+void poll_board() {
+  static board::BootButton toggle, louder, quieter;
+  static uint32_t refreshed = 0;
+  uint32_t now = esp_timer_get_time() / 1000;
+  if (toggle.update(true, !gpio_get_level(boot), now)) {
+    live_esp32_status_t state{};
+    live_esp32_status(&state);
+    if (state.network_required || state.active)
+      command("live stop");
+    else if (!state.busy && board::wifi_ready())
+      command("live start");
+  }
+  const bool both = !gpio_get_level(up) && !gpio_get_level(down);
+  if (both)
+    console::show_access();
+  if (louder.update(!both, !gpio_get_level(up), now))
+    board::audio_volume(board::audio_volume() + 10);
+  if (quieter.update(!both, !gpio_get_level(down), now))
+    board::audio_volume(std::max(10u, board::audio_volume()) - 10);
+  if (now - refreshed >= 200) {
+    refreshed = now;
+    live_esp32_status_t state{};
+    live_esp32_status(&state);
+    board::display_update(state, gpio_get_level(charging));
+  }
+}
+} // namespace
+extern "C" void app_main() {
+  init_pins();
+  auto result = nvs_flash_init();
+  if (result == ESP_ERR_NVS_NO_FREE_PAGES ||
+      result == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+    ESP_ERROR_CHECK(nvs_flash_erase());
+    result = nvs_flash_init();
+  }
+  ESP_ERROR_CHECK(result);
+  // Seed TLS time conservatively from this build, then refine it with SNTP.
+  // Certificate chain, hostname, and validity checks remain enabled.
+  setenv("TZ", "UTC0", 1);
+  tzset();
+  struct tm built {};
+  char timestamp[64];
+  const auto *description = esp_app_get_description();
+  snprintf(timestamp, sizeof(timestamp), "%s %s", description->date,
+           description->time);
+  if (strptime(timestamp, "%b %d %Y %H:%M:%S", &built)) {
+    const time_t lower_bound = mktime(&built);
+    if (time(nullptr) < lower_bound) {
+      timeval now{lower_bound, 0};
+      settimeofday(&now, nullptr);
+    }
+  }
+  board::display_init();
+  board::audio_init();
+  static live_esp32_config_t config{};
+  console::configure(config, read_network());
+  config.audio_open = board::audio_open;
+  config.audio_close = board::audio_close;
+  config.read = board::audio_read;
+  config.write = board::audio_write;
+  config.output_starvations = board::audio_starvations;
+  ESP_ERROR_CHECK(live_esp32_init(&config));
+  console::start();
+  usb_serial_jtag_driver_config_t usb = USB_SERIAL_JTAG_DRIVER_CONFIG_DEFAULT();
+  ESP_ERROR_CHECK(usb_serial_jtag_driver_install(&usb));
+  ESP_LOGI(TAG, "Xingzhi Cube ready. Press BOOT to start or stop.");
+  char line[96];
+  size_t used = 0;
+  bool discard = false;
+  for (;;) {
+    char input[64];
+    int n = usb_serial_jtag_read_bytes(input, sizeof(input), pdMS_TO_TICKS(20));
+    for (int i = 0; i < n; ++i) {
+      if (input[i] == '\r')
+        continue;
+      if (input[i] == '\n') {
+        line[used] = 0;
+        if (!discard && used)
+          command(line);
+        used = 0;
+        discard = false;
+      } else if (used + 1 < sizeof(line) && !discard) {
+        line[used++] = input[i];
+      } else {
+        discard = true;
+      }
+    }
+    poll_board();
+  }
+}

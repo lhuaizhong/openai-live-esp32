@@ -1,0 +1,94 @@
+# 星智魔方 0.96 OLED Wi-Fi 版
+
+仅适用于 Nologo `xingzhi-cube-0.96oled-wifi`（ESP32-S3）。本示例直接运行本项目的 Live 语音客户端，不需要小智服务端。
+
+## 手机和电脑访问控制台
+
+1. 同时按住音量加和音量减，屏幕显示 30 秒连接信息。`WIFI` 为热点名称，`PASSWORD` 为 WPA2 密码，`ADMIN` 为控制台管理口令。通过 USB 发送 `live web` 也可查看这三项信息。
+2. 手机连接屏幕上的热点，若提示无法上网，选择保持连接。打开 [xiaozhi.local](http://xiaozhi.local/) 或 [热点地址](http://192.168.4.1/)。若设备已接入家中 Wi-Fi，同一局域网内可直接使用 [xiaozhi.local](http://xiaozhi.local/) 或设备的局域网 IP。串口命令 `live ip` 可查询当前地址。
+3. 输入 ADMIN 口令登录。概览每 5 秒刷新网络地址、信号强度、热点连接数、固件版本、运行时间、内存、音量及会话状态。页面由设备直接提供，可离线使用。
+4. 在“网络”管理最多 8 个 Wi-Fi、DHCP 和静态 IPv4 参数。在“模型”配置 API 地址、密钥、模型、服务层级与搜索。在“语音”设置音色名称、音量、提示词、开场白、播放缓冲、待机和预连接。“管理”可以更换热点名称、密码和管理口令。
+5. 结束通话后点“保存并重启”。保存会提交各页的全部修改。设备将配置写入 NVS，重启后自动生效。若更改了热点名或密码，请重新连接。如果连接路由器失败，可通过热点修正配置。热点在局域网连接成功后继续开放。
+
+热点名允许 1 至 20 位大写字母或数字，热点密码为 8 位数字，管理口令为 6 位数字。升级旧版长口令固件后，设备会自动生成新密码和口令。同时按住两个音量键即可查看。连续输错 5 次后需等待 30 秒。网页中的密码与密钥留空时沿用原值。更换 API 地址时须同时输入新密钥。配置总大小受 NVS 限制，保存失败会提示缩短内容。热点使用 192.168.4.0/24，局域网应使用其他网段。控制台使用 HTTP，请仅在可信网络输入凭据，避免将端口映射到公网。
+
+首次使用控制台固件时，设备会读取原有的静态 IP 设置和固件内的 Wi-Fi、API 配置。此后应用分区升级会保留 NVS 设置。如需重新导入编译时写入的 Wi-Fi、API 地址、密钥和模型，在空闲时通过 USB 发送 `live web-import`。这会覆盖对应配置并重启，保留 IP、热点、管理口令和其他语音参数。
+
+## 硬件依据
+
+引脚来自小智的[板级定义](https://github.com/78/xiaozhi-esp32/blob/main/main/boards/nologo/xingzhi-cube-0.96oled-wifi/config.h)和[初始化代码](https://github.com/78/xiaozhi-esp32/blob/main/main/boards/nologo/xingzhi-cube-0.96oled-wifi/xingzhi-cube-0.96oled-wifi.cc)。该目录未提供原理图，麦克风和功放的具体料号未确认。
+
+| 外设 | GPIO | 本示例的配置 |
+| --- | --- | --- |
+| 数字麦克风 | WS 4、BCLK 5、DIN 6 | I²S1，16 kHz，32 位左声道 |
+| 扬声器 | WS 16、BCLK 15、DOUT 7 | I²S0，24 kHz，32 位左声道 |
+| SSD1306 | SDA 41、SCL 42 | I²C 地址 0x3C，400 kHz，128 × 64，双轴镜像 |
+| BOOT、音量加、音量减 | 0、40、39 | 内部上拉，低电平按下，消抖后松开触发 |
+| WS2812 | 48 | RMT 驱动，GRB 顺序 |
+| 电源保持、充电检测 | 21、38 | 21 输出高电平，38 高电平显示 CHARGING |
+
+[上游音频驱动](https://github.com/78/xiaozhi-esp32/blob/main/main/audio/codecs/no_audio_codec.cc)使用独立收发时钟。每 20 ms 采集 320 个样本，右移 12 位并限幅，跨帧线性插值为 SDK 所需的 480 个 24 kHz 单声道样本。播放采用平方音量曲线。灯和充电信号分别参考[指示灯驱动](https://github.com/78/xiaozhi-esp32/blob/main/main/led/single_led.cc)及[电源管理代码](https://github.com/78/xiaozhi-esp32/blob/main/main/boards/nologo/xingzhi-cube-1.54tft-wifi/power_manager.h)。
+
+## 准备及编译
+
+使用 ESP-IDF 5.5.x（仓库 CI 使用 5.5.6）。按上游[通用配置](https://github.com/78/xiaozhi-esp32/blob/main/sdkconfig.defaults)及[S3 配置](https://github.com/78/xiaozhi-esp32/blob/main/sdkconfig.defaults.esp32s3)默认使用 16 MB Flash 和 80 MHz 八线 PSRAM。先核对模块标识，其他容量、屏幕或蜂窝网络版本需另行核对。
+
+在仓库根目录运行 `python3 tools/configure_xingzhi.py`，依次输入 API 地址、2.4 GHz Wi-Fi 名称、密码和服务商提供的 API Key。密码和密钥输入时不会回显。脚本在 `~/.config/openai-live-esp32/` 下保存 `api-key` 和 `wifi.json`，权限为 600。也可以手动建立这两个文件，Wi-Fi 文件示例为 `{"ssid":"你的 2.4 GHz 网络","password":"你的密码","base_url":"https://gateway.example/v1"}`。这组参数作为首次启动的默认值。日常更改在控制台中完成。
+
+地址留空时默认使用 `https://api.openai.com/v1`。只填 HTTPS 域名时自动补上 `/v1`。如果服务商给出完整前缀，例如 `https://gateway.example:8443/proxy/v1/`，设备会向 `https://gateway.example:8443/proxy/v1/live/sessions` 发送请求。请填写前缀，省略末尾的 `/live/sessions`。服务商须支持 OpenAI Live WebRTC JSON 信令及事件协议。仅支持 Chat Completions 的接口无法完成语音建连。
+
+已有凭据时，可以给下方的准备脚本加上 `--base-url https://gateway.example/v1`。地址优先级依次为命令行参数、环境变量 `LIVE_BASE_URL`、`wifi.json` 中的 `base_url`、默认地址。命令行和环境变量只影响本次准备生成的配置。
+
+```sh
+source "$HOME/esp/esp-idf/export.sh"
+python -m pip install 'idf-component-manager==2.5.2'
+python tools/prepare_xingzhi.py \
+  --key-file "$HOME/.config/openai-live-esp32/api-key" \
+  --wifi-file "$HOME/.config/openai-live-esp32/wifi.json"
+export LIVE_VOICE_PRIVATE_DIR="$HOME/.cache/openai-live-xingzhi/private"
+export LIVE_PEER_DEPS_DIR="$HOME/.cache/openai-live-xingzhi/vendor/peer"
+idf.py -C examples/xingzhi build
+```
+
+可以在运行准备脚本前设置 `LIVE_MODEL` 和 `LIVE_RESPONSES_MODEL`。联网会话会使用 API，可能产生费用。固件内含密钥和 Wi-Fi 凭据，请勿分享编译目录、固件或备份。详见[凭据说明](../../SECURITY.md)。
+
+## 备份与烧录
+
+接入原生 USB 数据口，将 YOUR_PORT 替换为设备串口。先用 `flash_id` 核实 Flash 为 16 MB，再进行完整备份。烧录会改写分区表和应用。
+
+```sh
+PORT=YOUR_PORT
+python -m esptool --port "$PORT" flash_id
+umask 077
+python -m esptool --port "$PORT" read_flash 0 0x1000000 \
+  "$LIVE_VOICE_PRIVATE_DIR/factory-$(date +%Y%m%d-%H%M%S).bin"
+idf.py -C examples/xingzhi -p "$PORT" flash monitor
+```
+
+若无法自动进入下载模式，按住 BOOT，短按 RESET 后松开 BOOT。正常启动时不要按住 BOOT。
+
+## 通过 USB 设置静态 IPv4
+
+设备默认通过 DHCP 获取地址。静态设置保存在设备的 NVS，适用于所有已保存的 Wi-Fi 网络。设置时请先结束会话。打开 USB 串口终端，使用 115200 波特率，每条命令以换行结束。macOS 上可以用 ESP-IDF 的 Python 环境运行以下命令，将串口替换为当前设备的端口。
+
+```sh
+source "$HOME/esp/esp-idf/export.sh"
+python -m serial.tools.miniterm /dev/cu.usbmodem14201 115200 --eol LF
+```
+
+- `live ip` 查看当前模式、联网状态、地址、掩码、网关和 DNS。
+- `live ip 192.168.1.50 255.255.255.0 192.168.1.1 192.168.1.1 1.1.1.1` 依次设置设备 IP、掩码、网关、主 DNS 和可选的备用 DNS。请替换为实际网络参数。使用十进制点分地址，设备和网关须位于同一子网。
+- `live dhcp` 清除静态地址并恢复自动获取。
+
+修改成功后设备自动重启。重新打开串口发送 `live ip`，看到 `mode=static ready=1` 即表示已连接 Wi-Fi 并应用静态设置。输入无效时会保留原配置。若静态地址无法联网，仍可通过 USB 修改或恢复 DHCP。退出 miniterm 使用 Ctrl+]。
+
+## 实机验收
+
+1. 检查启动日志中的 PSRAM、屏幕方向和 Wi-Fi 状态。等待联网时灯为橙色，联网空闲时为绿色，屏幕应显示 READY。屏幕故障时仍可用串口和按键。
+2. 空闲时通过 USB 串口发送一行 `live audio-test`，确认本地测试音和说话时的麦克风峰值。此测试无需 API 会话。默认音量为 20%，按音量键每次调节 10 个百分点，也可用 `live volume 15` 精调。
+3. 短按 BOOT 启动，连接中亮紫灯，会话开启后亮蓝灯。用 `live status` 检查收发计数和播放样本。用 `live mute` 静音麦克风时亮红灯，`live unmute` 恢复。调低扬声器音量不会关闭麦克风。
+4. 再次短按 BOOT 或发送 `live stop` 结束。重复一次通话，检查没有残留音频。可用 `live transcripts` 查看文字，`live diagnostics` 查看统计。
+
+会话失败时，屏幕保留错误状态，按 BOOT 可重试。若显示 `HTTP 405`，请向服务商核实是否支持 `POST /v1/live/sessions` 和 Live WebRTC。能查询模型列表只说明模型列表接口可用。若服务商提供独立的 Live 地址，更新 `base_url` 后重新编译和烧录。串口命令 `live status` 显示最近一次失败原因，`live timing` 显示建连进度。
+
+OLED 仅显示英文状态和音量条。未实现电量百分比、自动断电或声学回声消除。若扬声器声音触发了麦克风，请降低音量。会话内的语音唤醒待机仍保持麦克风和网络连接，结束使用时请停止会话。

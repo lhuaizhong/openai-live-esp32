@@ -89,6 +89,11 @@ typedef struct {
   esp_err_t (*exchange_sdp)(void *context, bool prepare, const char *offer,
                             char *answer, size_t capacity, size_t *length,
                             int *http_status);
+  /* HTTPS API prefix, e.g. https://gateway.example/v1. A bare origin
+   * defaults to /v1. NULL selects OpenAI. Copied during init. */
+  const char *base_url;
+  /* Optional Live output voice. NULL selects marin. */
+  const char *voice;
 } live_esp32_config_t;
 typedef enum {
   LIVE_STARTUP_CONTROL,
@@ -148,6 +153,10 @@ typedef struct {
   bool standby;
   /* Audio frames accepted by UDP after a temporary local queue rejection. */
   uint32_t send_recovered;
+  /* Retained until the next session or audio diagnostic. Zero means no
+   * HTTP response was received or signaling used a prepared connection. */
+  int signaling_http_status;
+  bool session_failed;
 } live_esp32_status_t;
 /* Initialize once. start/stop/mute are nonblocking and safe on the GUI task. */
 esp_err_t live_esp32_init(const live_esp32_config_t *config);

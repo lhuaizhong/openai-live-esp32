@@ -12,6 +12,7 @@ import concurrent.futures
 import hashlib
 import json
 import os
+import re
 import shutil
 import urllib.error
 import urllib.parse
@@ -249,11 +250,34 @@ def load_wifi(path):
     return networks
 
 
-def write_secrets(private, key, networks):
+def validate_base_url(value):
+    if not isinstance(value, str) or len(value) > 1024:
+        raise ValueError("Invalid HTTPS base_url")
+    match = re.fullmatch(
+        r"https://([A-Za-z0-9.-]+)(?::([0-9]+))?(/[A-Za-z0-9/._~-]*)?", value
+    )
+    if not match:
+        raise ValueError("Expected https://host[:port][/prefix] for base_url")
+    host, port, _ = match.groups()
+    if len(host) > 253 or any(
+        not label or len(label) > 63 or label.startswith("-") or label.endswith("-")
+        for label in host.split(".")
+    ):
+        raise ValueError("Invalid base_url hostname")
+    if port and not 1 <= int(port) <= 65535:
+        raise ValueError("Invalid base_url port")
+    return value.rstrip("/")
+
+
+def write_secrets(private, key, networks, base_url=None):
+    base_url = validate_base_url(
+        base_url if base_url is not None else os.getenv("LIVE_BASE_URL", "https://api.openai.com/v1")
+    )
     private.mkdir(parents=True, exist_ok=True, mode=0o700)
     private.chmod(0o700)
     values = {
         "LIVE_API_KEY": key,
+        "LIVE_BASE_URL": base_url,
         "LIVE_MODEL": os.environ.get("LIVE_MODEL", "gpt-live-1.2"),
         "LIVE_RESPONSES_MODEL": os.environ.get("LIVE_RESPONSES_MODEL", "gpt-6-luna"),
     }

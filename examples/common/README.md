@@ -6,6 +6,7 @@ code in the device examples:
 - `CaptionText.hpp`: bounded UTF-8 handling and readable font fallback.
 - `TranscriptPage.hpp`: incremental, non-scrolling transcript pagination.
 - `UsageSummary.hpp`: model, duration, and token formatting.
+- `BootButton.hpp`: press and release debouncing for Sonatino and Xingzhi.
 - `WifiSelection.hpp`: signal-strength selection and retry/DHCP timing policy.
 
 They do not own hardware, threads, credentials, or networking. Board-specific
@@ -15,7 +16,7 @@ exposes transcripts and usage through USB. The root host tests cover these
 helpers under ASan/UBSan.
 
 `StandaloneWifi.hpp` / `.cpp` provide the ESP-IDF network manager shared by
-M5Stack and Sonatino: saved-profile selection, reconnects, DHCP grace periods,
+M5Stack, Sonatino and Xingzhi: saved-profile selection, reconnects, DHCP grace periods,
 SNTP, and SDK network-state notifications. This implementation owns a worker
 and ESP-IDF Wi-Fi events; it is compiled by each standalone app with its private
 credential header. Waveshare continues using its launcher-specific manager.

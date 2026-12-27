@@ -2,7 +2,8 @@
 #include "esp_transport.h"
 
 namespace live_https {
-constexpr char HOST[] = "api.openai.com";
+bool configure_endpoint(const char *base_url);
+const char *offer_url(bool preparing);
 struct TlsTransport {
   esp_transport_handle_t handle = nullptr;
   bool begin();

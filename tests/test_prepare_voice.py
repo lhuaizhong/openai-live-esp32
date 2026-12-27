@@ -56,6 +56,18 @@ class WifiProfilesTest(unittest.TestCase):
                 header = (private / "live_voice_secrets.h").read_text()
                 self.assertIn(f'LIVE_MODEL[] = "{expected}";', header)
 
+    def test_base_url(self):
+        with tempfile.TemporaryDirectory() as directory:
+            private = Path(directory) / "private"
+            with patch.dict(prepare.os.environ, {"LIVE_BASE_URL": "https://gateway.example:8443/proxy/v1/"}):
+                prepare.write_secrets(private, "fixture", [])
+                header = (private / "live_voice_secrets.h").read_text()
+                self.assertIn('LIVE_BASE_URL[] = "https://gateway.example:8443/proxy/v1"', header)
+            for value in ["http://host", "https://a@b", "https://a:0", "https://a:65536",
+                          "https://a?q", "https://a/path#fragment", "https://a\n"]:
+                with self.subTest(value=value), self.assertRaises(ValueError):
+                    prepare.validate_base_url(value)
+
     def test_private_header(self):
         networks = self.load({"ssid": 'test"\\net', "password": "testpass"})
         with tempfile.TemporaryDirectory() as directory:

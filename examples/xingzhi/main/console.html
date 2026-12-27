@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>星智魔方 · 设备控制台</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f6f6;color:#172e34;font:15px/1.55 system-ui,sans-serif;--teal:#006c63;--muted:#596f75}
+[hidden]{display:none!important}header,.bar,nav,.row{display:flex;align-items:center;gap:12px}header{padding:16px 5%;background:#123437;color:white;justify-content:space-between}
+.logo{width:36px;height:36px;display:flex;gap:3px;align-items:center;justify-content:center;background:#9deccd;border-radius:11px}
+.logo i{background:#123437;width:3px;height:9px;border-radius:3px}.logo i:nth-child(even){height:17px}.logo i:nth-child(3){height:24px}
+b{font-size:17px}small,p{color:var(--muted)}header small{color:#afd3cc}main{max-width:1100px;margin:auto;padding:32px 4% 100px}
+h1{font-size:26px;margin:0 0 20px}h2{font-size:17px;margin:0 0 16px}p{font-size:14px;margin:8px 0 18px}
+article,#login{background:white;border-radius:16px;border:1px solid #dae4e3;padding:24px;margin:0 0 18px}
+#login{max-width:410px;margin:9vh auto;box-shadow:0 12px 36px #143a3810}#login button{width:100%;margin-top:18px}
+button,input,textarea{font:inherit;border-radius:9px;border:1px solid #bccfce;padding:10px 12px;color:inherit;background:white}
+button{cursor:pointer;font-weight:600}button:hover{border-color:var(--teal)}button:disabled{opacity:.55;cursor:wait}
+.primary,nav button.active{background:var(--teal);border-color:transparent;color:white}nav{align-items:stretch;flex-direction:column;gap:6px}
+nav button{text-align:left;border-color:transparent;background:transparent}
+#app{display:grid;grid-template-columns:155px minmax(0,1fr);gap:4%}
+aside{position:sticky;top:20px;align-self:start}input:not([type=checkbox]),textarea{display:block;width:100%;margin-top:6px;font-size:16px}
+textarea{resize:vertical}input:focus,textarea:focus{outline:2px solid #53bbaa}input[type=checkbox]{accent-color:var(--teal);width:19px;height:19px;vertical-align:middle}
+.grid,dl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}dl{margin:0}dt{font-size:13px;color:var(--muted)}
+dd{margin:3px 0 0;font-weight:550;overflow-wrap:anywhere}label{display:block;font-weight:500}.wide{grid-column:1/-1}
+.bar{position:fixed;bottom:0;left:0;right:0;padding:14px 5%;background:#fff;border-top:1px solid #dce6e5;justify-content:flex-end;z-index:1}
+#note{position:fixed;z-index:2;bottom:86px;left:50%;transform:translateX(-50%);width:max-content;max-width:94%;padding:12px 16px;color:white;background:#183c42;border-radius:10px}
+#note:empty{display:none}.record{padding:16px 0;border-top:1px solid #e3eaea}.row{justify-content:space-between;flex-wrap:wrap}
+#summary{background:#d8f4e9;border-color:#bee9db}#summary strong{font-size:25px;overflow-wrap:anywhere}
+#logout{background:transparent;border:1px solid #759c98;padding:6px 12px}
+@media(max-width:700px){main{padding-top:12px}#app{display:block}aside{top:0;background:#f3f6f6;padding:8px 0 14px;z-index:1}nav{flex-direction:row;gap:4px;overflow:auto}nav button{flex:1;white-space:nowrap;padding:9px 6px;font-size:14px}.grid{grid-template-columns:1fr}article,#login{padding:18px}h1{font-size:22px}header small{display:none}.bar button{flex:1}}
+</style>
+<header><div class="row"><span class="logo"><i></i><i></i><i></i><i></i><i></i></span><b>星智魔方</b><small>xiaozhi.local</small></div><button id="logout" hidden>退出</button></header>
+<main>
+<form id="login">
+<h1>设备控制台</h1>
+<p>同时按下设备的两个音量键，在屏幕上查看 ADMIN 管理口令。</p>
+<label>6 位管理口令<input id="token" type="password" required inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="current-password" placeholder="输入 6 位数字"></label>
+<button class="primary">登录</button>
+</form>
+<div id="app" hidden>
+<aside><nav><button class="active">概览</button><button>网络</button><button>模型</button><button>语音</button><button>管理</button></nav></aside>
+<form id="edit" autocomplete="off" novalidate>
+<section><h1>系统概览</h1>
+<article id="summary"><div class="row"><strong id="summaryText">正在读取设备状态…</strong><span id="signal"></span></div></article>
+<article><h2>网络连接</h2><dl id="net"></dl></article>
+<article><h2>设备信息</h2><dl id="sys"></dl></article>
+</section>
+<section hidden><h1>网络设置</h1>
+<article><h2>Wi-Fi 网络</h2><p>自动选择信号最强的已保存网络。已有网络的密码留空即可保留。</p><div id="rows"></div><button type="button" id="add">＋ 添加网络</button></article>
+<article><h2>设备 IPv4</h2><label><input type="checkbox" id="static"> 使用静态地址</label><p>关闭后通过 DHCP 自动获取。此设置适用于所有 Wi-Fi 网络。</p><div class="grid" id="ips"></div></article>
+</section>
+<section hidden><h1>模型与服务</h1><article><h2>Live API</h2><p>填写支持 Live WebRTC 的 HTTPS 前缀。更换地址时请同时填写新密钥。</p><div class="grid" id="api"></div></article>
+<article><h2>Responses 后端</h2><div class="grid" id="responsesFields"></div></article></section>
+<section hidden><h1>语音与会话</h1><article><h2>播放与对话</h2><div class="grid" id="audio"></div></article>
+<article><h2>连接与待机</h2><div class="grid" id="connect"></div><p>待机时麦克风和网络保持连接。即时连接需要开启预连接。</p></article></section>
+<section hidden><h1>热点与管理</h1><article><h2>设备热点</h2><p>热点常开，访问地址为 http://192.168.4.1/。热点名可用 1 至 20 位大写字母或数字。</p><div class="grid" id="access"></div></article>
+<article><h2>访问方式</h2><p>连接热点或同一局域网后打开 http://xiaozhi.local/。也可直接使用系统概览中的设备 IP。控制台使用 HTTP，请在可信网络中操作。</p></article></section>
+<div class="bar" hidden><button type="button" id="undo">放弃修改</button><button class="primary" id="save">保存并重启</button></div>
+</form></div></main>
+<div role="status" id="note"></div>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const groups={
+ ips:[['ip','设备 IP'],['mask','子网掩码'],['gateway','默认网关'],['dns','主 DNS'],['backup','备用 DNS（可选）']],
+ api:[['base','API 地址','url'],['key','API Key','password'],['model','Live 模型']],
+ responsesFields:[['responses','后端模型'],['tier','服务层级'],['search','允许联网搜索','checkbox'],['backend','后端提示词','textarea']],
+ audio:[['voice','语音名称（默认 marin）'],['volume','启动音量（0–100%）','number',0,100],['buffer','播放缓冲（20–300 毫秒）','number',20,300],['greeting','开场白（最多 256 字节）','textarea'],['instructions','语音助手提示词','textarea']],
+ connect:[['wake','语音唤醒','checkbox'],['idle','待机秒数（5–60，0 仅首次唤醒）','number',0,60],['preconnect','TLS 预连接','checkbox'],['instant','即时连接','checkbox']],
+ access:[['ap','热点名称'],['apKey','热点新密码（8 位数字）','password'],['admin','新管理口令（6 位数字）','password']]
+};
+let auth='',config,current=0,polling=false,noticeTimer;
+const fields=['static'];
+function notify(message){
+ clearTimeout(noticeTimer);$('note').textContent=message;
+ noticeTimer=setTimeout(()=>$('note').textContent='',6500);
+}
+for(const [parent,items] of Object.entries(groups)){
+ for(const [id,title,type='text',min,max] of items){
+  const label=document.createElement('label'),input=document.createElement(type==='textarea'?'textarea':'input');
+  if(type==='textarea')input.rows=4;else input.type=type;
+  if(type==='number'){input.min=min;input.max=max}
+  if(type==='password'){input.autocomplete='new-password';input.placeholder='留空保留原值'}
+  if(id==='apKey'||id==='admin'){input.inputMode='numeric';input.maxLength=id==='admin'?6:8}
+  if(['textarea','url','password'].includes(type))label.className='wide';
+  input.id=id;fields.push(id);label.textContent=title;
+  if(type==='checkbox')label.prepend(input);else label.append(input);
+  $(parent).append(label);
+ }
+}
+function network(row={}){
+ const group=document.createElement('div');group.className='grid record';
+ group.innerHTML='<label>网络名称<input class="ssid" maxlength="32"></label><label>Wi-Fi 密码<input type="password" autocomplete="new-password" class="password" maxlength="63"></label><div class="wide row"><label><input type="checkbox" class="open"> 开放网络</label><button type="button">删除</button></div>';
+ group.querySelector('.ssid').value=row.ssid||'';
+ const open=group.querySelector('.open'),pass=group.querySelector('.password');
+ open.checked=!!row.open;open.onchange=()=>pass.disabled=open.checked;open.onchange();
+ group.querySelector('button').onclick=()=>group.remove();
+ $('rows').append(group);
+}
+$('add').onclick=()=>$('rows').childElementCount<8?network():notify('最多保存 8 个网络');
+$('static').onchange=()=>$('ips').hidden=!$('static').checked;
+function fill(){
+ for(const id of fields){
+  const el=$(id);
+  if(el.type==='checkbox')el.checked=config[id];else el.value=config[id]??'';
+ }
+ $('static').onchange();$('rows').replaceChildren();config.networks.forEach(network);
+}
+async function request(path,obj){
+ const options={headers:{'X-Cube-Admin':auth},cache:'no-store',signal:AbortSignal.timeout?.(10000)};
+ if(obj){options.method='POST';options.headers['Content-Type']='application/json';options.body=JSON.stringify(obj)}
+ const res=await fetch(path,options);
+ if(!res.ok)throw Error(await res.text());
+ return obj?res.text():res.json();
+}
+function details(id,rows){
+ $(id).replaceChildren();
+ for(const [name,value] of Object.entries(rows)){
+  const box=document.createElement('div'),dt=document.createElement('dt'),dd=document.createElement('dd');
+  dt.textContent=name;dd.textContent=value||'—';box.append(dt,dd);$(id).append(box);
+ }
+}
+async function refresh(){
+ if(!config||current||polling||document.hidden)return;
+ polling=true;
+ try{
+  const s=await request('/status');
+  $('summaryText').textContent=s.ssid||'等待 Wi-Fi 连接';
+  $('signal').textContent=s.ssid?s.rssi+' dBm · 信道 '+s.channel:'热点可用';
+  details('net',{'设备 IP':s.ip,'分配方式':config.static?'静态 IPv4':'DHCP','子网掩码':s.mask,'默认网关':s.gateway,'主 DNS':s.dns,'备用 DNS':s.backup,'热点名称':config.ap,'热点 IP':s.apIp,'热点连接数':String(s.clients),'MAC 地址':s.mac});
+  const mb=n=>(n/1048576).toFixed(1)+' MiB';
+  details('sys',{'芯片':'ESP32-S3','运行时间':Math.floor(s.uptime/3600)+' 小时 '+Math.floor(s.uptime/60)%60+' 分 '+s.uptime%60+' 秒','会话状态':s.status,'TLS 预连接':s.tls?'已就绪':'未就绪','当前音量':s.volume+'%','内部可用内存':Math.round(s.heap/1024)+' KiB','PSRAM 可用 / 总计':mb(s.psram)+' / '+mb(s.ramTotal),'Flash':mb(s.flash),'固件版本':s.version,'构建日期':s.build,'ESP-IDF':s.idf});
+ }catch(e){$('summaryText').textContent='设备连接中断';$('signal').textContent='正在重试'}
+ finally{polling=false}
+}
+function select(index){
+ current=index;
+ document.querySelectorAll('nav button').forEach((b,i)=>b.classList.toggle('active',index===i));
+ document.querySelectorAll('section').forEach((s,i)=>s.hidden=index!==i);
+ document.querySelector('.bar').hidden=index===0;window.scrollTo(0,0);refresh();
+}
+document.querySelectorAll('nav button').forEach((b,i)=>b.onclick=()=>select(i));
+$('logout').onclick=()=>location.reload();
+$('login').onsubmit=async e=>{
+ e.preventDefault();auth=$('token').value.trim().toUpperCase();
+ try{config=await request('/config');fill();$('token').value='';$('login').hidden=true;$('app').hidden=false;$('logout').hidden=false;select(0)}
+ catch(err){notify(err.message)}
+};
+$('undo').onclick=()=>{fill();notify('已恢复保存的设置')};
+$('edit').onsubmit=async e=>{
+ e.preventDefault();
+ const obj={revision:config.revision};
+ for(const id of fields){
+  const el=$(id);
+  obj[id]=el.type==='checkbox'?el.checked:el.type==='number'?el.valueAsNumber:el.value;
+ }
+ obj.networks=Array.from($('rows').children,row=>({ssid:row.querySelector('.ssid').value,password:row.querySelector('.password').value,open:row.querySelector('.open').checked}));
+ if(!confirm('保存全部设置并重启设备？网络地址更改后请重新连接。'))return;
+ $('save').disabled=true;
+ try{notify(await request('/save',obj));setTimeout(()=>location.reload(),8500)}
+ catch(err){notify(err.message);$('save').disabled=false}
+};
+setInterval(refresh,5000);
+</script>
+</html>
