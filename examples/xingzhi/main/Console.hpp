@@ -1,9 +1,11 @@
 #pragma once
 #include "Board.hpp"
+#include "cJSON.h"
 
 namespace console {
 void configure(live_esp32_config_t &config, board::WifiIPv4 previous);
 void start();
+const cJSON *servers();
 bool wake_enabled();
 unsigned idle_seconds();
 esp_err_t save_ip(board::WifiIPv4 addresses);

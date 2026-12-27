@@ -37,7 +37,7 @@ dd{margin:3px 0 0;font-weight:550;overflow-wrap:anywhere}label{display:block;fon
 <button class="primary">登录</button>
 </form>
 <div id="app" hidden>
-<aside><nav><button class="active">概览</button><button>网络</button><button>模型</button><button>语音</button><button>管理</button></nav></aside>
+<aside><nav><button class="active">概览</button><button>网络</button><button>模型</button><button>语音</button><button>外部工具</button><button>管理</button></nav></aside>
 <form id="edit" autocomplete="off" novalidate>
 <section><h1>系统概览</h1>
 <article id="summary"><div class="row"><strong id="summaryText">正在读取设备状态…</strong><span id="signal"></span></div></article>
@@ -52,6 +52,11 @@ dd{margin:3px 0 0;font-weight:550;overflow-wrap:anywhere}label{display:block;fon
 <article><h2>Responses 后端</h2><div class="grid" id="responsesFields"></div></article></section>
 <section hidden><h1>语音与会话</h1><article><h2>播放与对话</h2><div class="grid" id="audio"></div></article>
 <article><h2>连接与待机</h2><div class="grid" id="connect"></div><p>达到待机秒数没有对话时自动断开会话。待机时仅在本机识别唤醒词，可随时短按 BOOT 开始或结束对话。即时连接需要开启预连接。</p></article></section>
+<section hidden><h1>外部工具 · MCP</h1>
+<article><div class="row"><b id="mcpCount"></b><button type="button" id="addServer">＋ 添加服务器</button></div>
+<p>最多配置 8 个 Streamable HTTP 服务器。填写设备可访问的地址，测试连接后勾选允许语音调用的工具，保存并重启生效。请只授权可信工具，工具说明和调用结果会发送给模型服务商。</p>
+<small>令牌可留空。优先使用 HTTPS，仅在可信网络配置。更改地址需重新发现工具。</small></article>
+<div id="servers"></div></section>
 <section hidden><h1>热点与管理</h1><article><h2>设备热点</h2><p>热点常开，访问地址为 http://192.168.4.1/。热点名可用 1 至 20 位大写字母或数字。</p><div class="grid" id="access"></div></article>
 <article><h2>访问方式</h2><p>连接热点或同一局域网后打开 http://xiaozhi.local/。也可直接使用系统概览中的设备 IP。控制台使用 HTTP，请在可信网络中操作。</p></article></section>
 <div class="bar" hidden><button type="button" id="undo">放弃修改</button><button class="primary" id="save">保存并重启</button></div>
@@ -98,7 +103,56 @@ function network(row={}){
 }
 $('add').onclick=()=>$('rows').childElementCount<8?network():notify('最多保存 8 个网络');
 $('static').onchange=()=>$('ips').hidden=!$('static').checked;
+const servers=()=>Array.from($('servers').children,card=>card.read());
+function countTools(){
+ const count=servers().reduce((n,s)=>n+(s.enabled?s.tools.length:0),0);
+ $('mcpCount').textContent='已启用 '+count+' 个工具，按需加载参数';
+ $('addServer').disabled=$('servers').childElementCount>=8;
+ return count;
+}
+function addServer(saved={}){
+ const card=document.createElement('article');
+ card.innerHTML='<div class="grid"><label>服务器名称<input class="name" placeholder="例如 家庭助手"></label><div class="row"><label><input type="checkbox" class="enabled"> 启用</label><button type="button" class="remove">删除</button></div><label class="wide">MCP 地址<input class="url" type="url" placeholder="https://example.com/mcp"></label><label class="wide">Bearer 令牌<input type="password" class="secret" autocomplete="new-password"></label><label class="wide"><input class="clear" type="checkbox"> 清除已保存的令牌</label><div class="row wide"><button type="button" class="test">测试连接并发现工具</button><small class="feedback"></small></div><div class="tools wide"></div></div>';
+ const el=cls=>card.querySelector('.'+cls);
+ const list=el('tools'),url=el('url'),secret=el('secret'),clear=el('clear'),test=el('test'),feedback=el('feedback');
+ el('name').value=saved.label||'';url.value=saved.url||'';el('enabled').checked=saved.enabled??true;
+ function authHint(){
+  const keep=saved.hasToken&&saved.url===url.value.trim();
+  secret.placeholder=keep?'已设置，留空保留原值':'可选，仅填写令牌本身';
+  clear.parentElement.hidden=!keep;
+ }
+ authHint();
+ card.read=()=>({label:el('name').value.trim(),url:url.value.trim(),enabled:el('enabled').checked,token:secret.value.trim(),clearToken:clear.checked,tools:Array.from(list.querySelectorAll('input:checked'),i=>i.tool)});
+ function render(tools,selected){
+  list.replaceChildren();
+  for(const tool of tools){
+   const label=document.createElement('label'),input=document.createElement('input'),desc=document.createElement('p');
+   input.type='checkbox';input.tool=tool;input.checked=selected.has(tool.name);
+   label.style.overflowWrap='anywhere';label.append(input,' '+tool.name);
+   desc.textContent=tool.description||'';desc.style.overflowWrap='anywhere';
+   list.append(label,desc);
+  }
+ }
+ render(saved.tools||[],new Set((saved.tools||[]).map(t=>t.name)));
+ el('remove').onclick=()=>{card.remove();countTools()};
+ card.onchange=countTools;
+ url.oninput=()=>{list.replaceChildren();feedback.textContent='';secret.value='';clear.checked=false;secret.disabled=false;authHint();countTools()};
+ clear.onchange=()=>{secret.disabled=clear.checked;secret.value=''};
+ test.onclick=async()=>{
+  const row=card.read(),selected=new Set(row.tools.map(t=>t.name));delete row.tools;
+  test.disabled=true;feedback.textContent='正在连接…';
+  try{
+   const tools=JSON.parse(await request('/mcp',{...row,revision:config.revision}));
+   if(row.url!==url.value.trim())return;
+   render(tools,selected);feedback.textContent='连接成功，发现 '+tools.length+' 个工具';countTools();
+  }catch(e){feedback.textContent=e.message}
+  finally{test.disabled=false}
+ };
+ $('servers').append(card);countTools();
+}
+$('addServer').onclick=()=>addServer();
 function fill(){
+ $('servers').replaceChildren();(config.mcp||[]).forEach(addServer);countTools();
  for(const id of fields){
   const el=$(id);
   if(el.type==='checkbox')el.checked=config[id];else el.value=config[id]??'';
@@ -148,7 +202,11 @@ $('login').onsubmit=async e=>{
 $('undo').onclick=()=>{fill();notify('已恢复保存的设置')};
 $('edit').onsubmit=async e=>{
  e.preventDefault();
- const obj={revision:config.revision};
+ const obj={revision:config.revision,mcp:servers()};
+ for(const s of obj.mcp)s.tools=s.tools.map(({name})=>({name}));
+ if(obj.mcp.some(s=>!s.label||!s.url||(s.enabled&&!s.tools.length))){
+  select(4);return notify('请填写服务器名称和地址，并为启用的服务器选择工具');
+ }
  for(const id of fields){
   const el=$(id);
   obj[id]=el.type==='checkbox'?el.checked:el.type==='number'?el.valueAsNumber:el.value;

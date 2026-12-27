@@ -8,7 +8,7 @@
 int main() {
   using namespace board;
   auto *tools = cJSON_Parse(voice_tools);
-  assert(cJSON_IsArray(tools) && cJSON_GetArraySize(tools) == 4);
+  assert(cJSON_IsArray(tools) && cJSON_GetArraySize(tools) == 2);
   cJSON_Delete(tools);
   std::atomic<unsigned> level{20};
   auto invoke = [&](const char *name, const char *args) -> int {
@@ -18,18 +18,23 @@ int main() {
     cJSON_Delete(obj);
     return ok ? int(change.apply(level)) : -1;
   };
-  assert(invoke("increase_volume", "{}") == 30);
-  assert(invoke("decrease_volume", R"({"points":7})") == 23);
-  assert(invoke("set_volume", R"({"percent":95})") == 95);
-  assert(invoke("increase_volume", R"({"points":10})") == 100);
-  assert(invoke("set_volume", R"({"percent":0})") == 0);
-  assert(invoke("decrease_volume", "{}") == 0);
-  for (auto invalid : {"{}", "null", R"({"percent":-1})", R"({"percent":101})",
-                       R"({"percent":2.5})", R"({"percent":"30"})",
-                       R"({"percent":3,"percent":4})", R"({"percent":1,"x":0})"})
-    assert(invoke("set_volume", invalid) == -1);
-  assert(invoke("increase_volume", R"({"points":-1})") == -1);
-  assert(invoke("unknown", "{}") == -1);
+  auto volume = [&](const char *args) { return invoke("control_volume", args); };
+  assert(volume(R"({"action":"increase"})") == 30);
+  assert(volume(R"({"action":"decrease","value":7})") == 23);
+  assert(volume(R"({"action":"set","value":95})") == 95);
+  assert(volume(R"({"value":10,"action":"increase"})") == 100);
+  assert(volume(R"({"action":"set","value":0})") == 0);
+  assert(volume(R"({"action":"decrease"})") == 0);
+  for (auto invalid : {"{}", "null", R"({"action":"set"})",
+                       R"({"action":"set","value":101})",
+                       R"({"action":"set","value":2.5})",
+                       R"({"action":"increase","value":-1})",
+                       R"({"action":"set","value":"30"})",
+                       R"({"action":"set","value":3,"value":4})",
+                       R"({"action":"increase","x":0})",
+                       R"({"action":"delete","value":1})"})
+    assert(volume(invalid) == -1);
+  assert(invoke("increase_volume", "{}") == -1);
   assert(level == 0);
 
   for (auto command : {"退出", "小智，请结束对话吧。", "再见！", "拜拜", "退出对话模式"})

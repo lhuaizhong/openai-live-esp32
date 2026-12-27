@@ -1,4 +1,5 @@
 #include "Console.hpp"
+#include "Mcp.hpp"
 #include "../../../components/live_esp32/api_endpoint.hpp"
 #include "NetworkSettings.hpp"
 #include "cJSON.h"
@@ -204,7 +205,8 @@ const char *validate(cJSON *obj, board::WifiIPv4 &ip) {
     return "请检查音量、缓冲或待机时间";
   if (flag(obj, "instant") && !flag(obj, "preconnect"))
     return "即时连接需要开启预连接";
-  return nullptr;
+  std::string wire;
+  return mcp::catalog(field(obj, "mcp"), wire);
 }
 
 esp_err_t reply(httpd_req_t *r, const char *status, const char *message) {
@@ -272,6 +274,24 @@ void system_info(cJSON *out) {
   cJSON_AddNumberToObject(out, "volume", board::audio_volume());
 }
 
+// Never send stored credentials to a different endpoint or back to the UI.
+bool restore_token(cJSON *server) {
+  if (!cJSON_IsObject(server) || !mcp::endpoint(server))
+    return false;
+  if (!*str(server, "token") && !flag(server, "clearToken")) {
+    cJSON *old;
+    cJSON_ArrayForEach(old, field(settings, "mcp")) {
+      if (!strcmp(str(server, "url"), str(old, "url"))) {
+        cJSON_DeleteItemFromObjectCaseSensitive(server, "token");
+        cJSON_AddStringToObject(server, "token", str(old, "token"));
+        break;
+      }
+    }
+  }
+  cJSON_DeleteItemFromObjectCaseSensitive(server, "clearToken");
+  return true;
+}
+
 esp_err_t save(httpd_req_t *r) {
   if (!r->content_len || r->content_len > limit)
     return reply(r, "400 Bad Request", "配置过大，请缩短提示词");
@@ -282,6 +302,8 @@ esp_err_t save(httpd_req_t *r) {
       return ESP_FAIL;
     done += got;
   }
+  if (!mcp::shallow(body))
+    return reply(r, "400 Bad Request", "配置格式错误或嵌套过深");
   Json obj(cJSON_ParseWithOpts(body.c_str(), nullptr, true), cJSON_Delete);
   auto *root = obj.get();
   if (!cJSON_IsObject(root) || body.find("\\u0000") != std::string::npos)
@@ -289,6 +311,24 @@ esp_err_t save(httpd_req_t *r) {
   if (strcmp(str(root, "revision"), revision))
     return reply(r, "409 Conflict", "设备已重启，请刷新页面");
   cJSON_DeleteItemFromObjectCaseSensitive(root, "revision");
+  if (!strcmp(r->uri, "/mcp")) {
+    if (!restore_token(root))
+      return reply(r, "400 Bad Request", "请检查 HTTP(S) 地址和令牌");
+    if (!board::wifi_ready())
+      return reply(r, "409 Conflict", "设备尚未连接 Wi-Fi");
+    Json tools(cJSON_CreateArray(), cJSON_Delete);
+    if (auto error = mcp::discover(root, tools.get()))
+      return reply(r, "502 Bad Gateway", error);
+    return json_reply(r, tools.get());
+  }
+  cJSON *server;
+  cJSON_ArrayForEach(server, field(root, "mcp")) {
+    if (!restore_token(server))
+      return reply(r, "400 Bad Request", "请检查 MCP 地址和令牌");
+    for (auto prior = field(root, "mcp")->child; prior != server; prior = prior->next)
+      if (!strcmp(str(prior, "url"), str(server, "url")))
+        return reply(r, "400 Bad Request", "MCP 地址不能重复");
+  }
   if (strcmp(str(root, "base"), setting("base")) && !*str(root, "key"))
     return reply(r, "400 Bad Request", "更改 API 地址时请重新输入 API Key");
   for (auto key : {"admin", "apKey", "key"}) {
@@ -376,11 +416,17 @@ esp_err_t handler(httpd_req_t *r) {
     cJSON_AddBoolToObject(row, "open", !*str(row, "password"));
     cJSON_DeleteItemFromObjectCaseSensitive(row, "password");
   }
+  cJSON_ArrayForEach(row, field(copy.get(), "mcp")) {
+    cJSON_AddBoolToObject(row, "hasToken", *str(row, "token") != 0);
+    while (field(row, "token"))
+      cJSON_DeleteItemFromObjectCaseSensitive(row, "token");
+  }
   cJSON_AddStringToObject(copy.get(), "revision", revision);
   return json_reply(r, copy.get());
 }
 } // namespace
 
+const cJSON *servers() { return field(settings, "mcp"); }
 const char *setting(const char *key) { return str(settings, key); }
 void show_access() { visible_until = esp_timer_get_time() + 30000000; }
 bool access_visible() { return esp_timer_get_time() < visible_until; }
@@ -455,6 +501,8 @@ void configure(live_esp32_config_t &cfg, board::WifiIPv4 previous) {
     auto row = cJSON_GetArrayItem(list, i);
     profiles[i] = {str(row, "ssid"), str(row, "password")};
   }
+  static std::string wire;
+  cfg.tools_json = mcp::catalog(servers(), wire) ? board::voice_tools : wire.c_str();
   cfg.api_key = setting("key");
   cfg.base_url = setting("base");
   cfg.model = setting("model");
@@ -490,7 +538,7 @@ void start() {
         mdns_service_add("Xingzhi Cube", "_http", "_tcp", 80, nullptr, 0));
   }
   httpd_config_t server = HTTPD_DEFAULT_CONFIG();
-  server.stack_size = 12288;
+  server.stack_size = 20480;
   server.max_open_sockets = 4;
   server.lru_purge_enable = true;
   server.recv_wait_timeout = 5;
@@ -499,10 +547,10 @@ void start() {
     ESP_LOGE(TAG, "HTTP server unavailable");
     return;
   }
-  for (auto path : {"/", "/status", "/config", "/save"}) {
+  for (auto path : {"/", "/status", "/config", "/save", "/mcp"}) {
     httpd_uri_t route{};
     route.uri = path;
-    route.method = !strcmp(path, "/save") ? HTTP_POST : HTTP_GET;
+    route.method = (!strcmp(path, "/save") || !strcmp(path, "/mcp")) ? HTTP_POST : HTTP_GET;
     route.handler = handler;
     ESP_ERROR_CHECK(httpd_register_uri_handler(handle, &route));
   }

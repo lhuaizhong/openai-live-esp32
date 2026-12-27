@@ -1930,7 +1930,7 @@ esp_err_t live_esp32_init(const live_esp32_config_t *cfg) {
   if ((!tools_json.empty() || cfg->capture_video) &&
       xTaskCreatePinnedToCoreWithCaps(
           photo_worker, "live_tools",
-          cfg->capture_video ? 32 * 1024 : 12 * 1024, nullptr, 2, &photo_task,
+          cfg->capture_video || cfg->execute_tool ? 32 * 1024 : 12 * 1024, nullptr, 2, &photo_task,
           1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) {
     vQueueDeleteWithCaps(tx);
     vQueueDeleteWithCaps(rx);
