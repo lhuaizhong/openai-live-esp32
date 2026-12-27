@@ -1,10 +1,55 @@
 #include "AudioFormat.hpp"
 #include "Conversation.hpp"
+#include "Farewell.hpp"
+#include "VoiceTools.hpp"
 #include <cassert>
 #include <climits>
 
 int main() {
   using namespace board;
+  auto *tools = cJSON_Parse(voice_tools);
+  assert(cJSON_IsArray(tools) && cJSON_GetArraySize(tools) == 4);
+  cJSON_Delete(tools);
+  std::atomic<unsigned> level{20};
+  auto invoke = [&](const char *name, const char *args) -> int {
+    auto *obj = cJSON_Parse(args);
+    VolumeChange change{};
+    const bool ok = parse_volume(name, obj, change);
+    cJSON_Delete(obj);
+    return ok ? int(change.apply(level)) : -1;
+  };
+  assert(invoke("increase_volume", "{}") == 30);
+  assert(invoke("decrease_volume", R"({"points":7})") == 23);
+  assert(invoke("set_volume", R"({"percent":95})") == 95);
+  assert(invoke("increase_volume", R"({"points":10})") == 100);
+  assert(invoke("set_volume", R"({"percent":0})") == 0);
+  assert(invoke("decrease_volume", "{}") == 0);
+  for (auto invalid : {"{}", "null", R"({"percent":-1})", R"({"percent":101})",
+                       R"({"percent":2.5})", R"({"percent":"30"})",
+                       R"({"percent":3,"percent":4})", R"({"percent":1,"x":0})"})
+    assert(invoke("set_volume", invalid) == -1);
+  assert(invoke("increase_volume", R"({"points":-1})") == -1);
+  assert(invoke("unknown", "{}") == -1);
+  assert(level == 0);
+
+  for (auto command : {"退出", "小智，请结束对话吧。", "再见！", "拜拜", "退出对话模式"})
+    assert(exit_phrase(command));
+  for (auto text : {"不要退出", "结束对话是什么意思", "退出？", "退出应用",
+                    "请翻译再见", "再见面", "如果我说退出", ""})
+    assert(!exit_phrase(text));
+  Farewell goodbye;
+  goodbye.input("退出", 100);
+  assert(!goodbye.ready(900, false));
+  goodbye.input("退出是什么意思", 910);
+  assert(!goodbye.ready(2000, false));
+  goodbye.input("结束对话", 2100);
+  assert(!goodbye.ready(3000, true));
+  assert(!goodbye.ready(3849, false));
+  assert(goodbye.ready(3850, false));
+  assert(!goodbye.ready(4000, false));
+  goodbye.input("再见", UINT32_MAX - 99);
+  assert(goodbye.ready(750, false));
+
   Conversation timer;
   // No timer while connecting. Even a completely silent first turn expires.
   assert(!timer.expired(false, 0, 0, 30, false));

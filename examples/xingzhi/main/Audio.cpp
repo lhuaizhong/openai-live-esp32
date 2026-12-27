@@ -1,5 +1,6 @@
 #include "AudioFormat.hpp"
 #include "Board.hpp"
+#include "VoiceTools.hpp"
 #include "driver/gpio.h"
 #include "driver/i2s_std.h"
 #include "esp_timer.h"
@@ -11,6 +12,7 @@
 #include "freertos/task.h"
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 
 namespace board {
 namespace {
@@ -38,9 +40,9 @@ bool IRAM_ATTR tx_empty(i2s_chan_handle_t, i2s_event_data_t *, void *) {
 
 } // namespace
 
-bool take_audio_activity(bool muted) {
-  const bool input = speech.exchange(false);
-  return reply.exchange(false) || (input && !muted);
+bool take_audio_activity(bool muted, bool &speaking) {
+  speaking = speech.exchange(false) && !muted;
+  return reply.exchange(false) || speaking;
 }
 
 void audio_init() {
@@ -146,6 +148,36 @@ bool wake_poll() {
   return wake->detect(detector, pcm) > 0;
 }
 
+// Called only while the SDK is idle and WakeNet has released RX. Preload
+// the complete cue so no mic or playback task runs during the transition.
+esp_err_t play_cue(Cue cue) {
+  if (opened || listening)
+    return ESP_ERR_INVALID_STATE;
+  constexpr size_t duration = 2400; // 100 ms at 24 kHz
+  constexpr size_t ramp = 240;      // 10 ms attack and release
+  static_assert(DESCRIPTORS * PLAYBACK >= duration);
+  const unsigned hz = cue == Cue::Wake ? 1000 : 500;
+  const unsigned level = volume.load();
+  int32_t words[PLAYBACK];
+  for (size_t frame = 0; frame < DESCRIPTORS; ++frame) {
+    for (size_t i = 0; i < PLAYBACK; ++i) {
+      const size_t n = frame * PLAYBACK + i;
+      const size_t gain = n < duration ? std::min({n, duration - n, ramp}) : 0;
+      const float phase = 6.2831853f * hz * n / 24000.0f;
+      words[i] = speaker(int16_t(9000.0f * std::sin(phase) * gain / ramp), level);
+    }
+    size_t loaded = 0;
+    auto result = i2s_channel_preload_data(tx, words, sizeof(words), &loaded);
+    if (result != ESP_OK || loaded != sizeof(words))
+      return result == ESP_OK ? ESP_FAIL : result;
+  }
+  auto result = i2s_channel_enable(tx);
+  if (result != ESP_OK)
+    return result;
+  vTaskDelay(pdMS_TO_TICKS(120));
+  return i2s_channel_disable(tx);
+}
+
 esp_err_t audio_open(void *) {
   if (opened)
     return ESP_ERR_INVALID_STATE;
@@ -233,6 +265,7 @@ uint32_t audio_starvations(void *) {
   portEXIT_CRITICAL(&counter_lock);
   return value;
 }
+unsigned change_volume(VolumeChange change) { return change.apply(volume); }
 unsigned audio_volume() { return volume.load(); }
 void audio_volume(unsigned percent) { volume = std::min(percent, 100u); }
 } // namespace board

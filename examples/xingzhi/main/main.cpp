@@ -2,6 +2,10 @@
 #include "BootButton.hpp"
 #include "Console.hpp"
 #include "Conversation.hpp"
+#include "Farewell.hpp"
+#include "VoiceTools.hpp"
+#include <atomic>
+#include <string>
 #include "NetworkSettings.hpp"
 #include "driver/gpio.h"
 #include "driver/usb_serial_jtag.h"
@@ -65,6 +69,67 @@ esp_err_t save_network(const char *addresses) {
 unsigned idle_seconds = 0;
 bool wake_enabled = false;
 
+std::atomic<bool> end_requested{false};
+bool stopping = false;
+bool session_started = false;
+
+esp_err_t execute_tool(void *, const char *name, const char *args, char *result,
+                       size_t capacity, bool (*cancelled)(void *), void *ctx) {
+  const bool end = !strcmp(name, "end_conversation");
+  board::VolumeChange change{};
+  cJSON *obj = cJSON_ParseWithOpts(args, nullptr, true);
+  const bool valid = end ? cJSON_IsObject(obj) && !obj->child
+                         : board::parse_volume(name, obj, change);
+  cJSON_Delete(obj);
+  if (!valid)
+    return ESP_ERR_INVALID_ARG;
+  if (cancelled(ctx))
+    return ESP_ERR_INVALID_STATE;
+  if (!end) {
+    const unsigned level = board::change_volume(change);
+    snprintf(result, capacity, "{\"volume_percent\":%u}", level);
+    ESP_LOGI(TAG, "Speaker volume %u%%", level);
+    return ESP_OK;
+  }
+  snprintf(result, capacity, "Session ending. Do not reply.");
+  end_requested = true;
+  return ESP_OK;
+}
+
+bool farewell_requested(const live_esp32_status_t &state, uint32_t now,
+                        bool speaking) {
+  static board::Farewell farewell;
+  static uint32_t revision = 0, block = 0;
+  static size_t length = 0;
+  const bool requested = end_requested.exchange(false);
+  if (!state.active || stopping) {
+    farewell = {};
+    revision = block = length = 0;
+    return false;
+  }
+  if (requested)
+    return true;
+  // A provider may omit tool calls. Inspect only the newest user block,
+  // including when an assistant delta arrived in the same polling interval.
+  if (revision != state.transcript_revision) {
+    static live_transcript_t captions;
+    live_esp32_transcripts(&captions);
+    revision = captions.revision;
+    for (unsigned i = captions.count; i; --i) {
+      const auto &line = captions.blocks[i - 1];
+      if (line.speaker != LIVE_SPEAKER_USER)
+        continue;
+      if (line.id != block || strlen(line.text) != length) {
+        block = line.id;
+        length = strlen(line.text);
+        farewell.input(line.text, now);
+      }
+      break;
+    }
+  }
+  return farewell.ready(now, speaking);
+}
+
 esp_err_t start_job(esp_err_t (*start)()) {
   board::wake_pause();
   return start();
@@ -72,16 +137,39 @@ esp_err_t start_job(esp_err_t (*start)()) {
 
 void command(const char *line) {
   esp_err_t result = ESP_OK;
-  if (!strcmp(line, "live start"))
-    result = board::wifi_ready() ? start_job(live_esp32_start)
-                                 : ESP_ERR_INVALID_STATE;
-  else if (!strcmp(line, "live stop"))
+  if (!strcmp(line, "live start")) {
+    live_esp32_status_t state{};
+    live_esp32_status(&state);
+    if (state.busy || state.active || !board::wifi_ready())
+      result = ESP_ERR_INVALID_STATE;
+    else {
+      board::wake_pause();
+      ESP_ERROR_CHECK_WITHOUT_ABORT(board::play_cue(board::Cue::Wake));
+      result = live_esp32_start();
+      session_started = result == ESP_OK;
+    }
+  } else if (!strcmp(line, "live stop")) {
+    stopping = true;
     live_esp32_stop();
-  else if (!strcmp(line, "live mute"))
+  } else if (!strcmp(line, "live mute"))
     live_esp32_mute(true);
   else if (!strcmp(line, "live unmute"))
     live_esp32_mute(false);
-  else if (!strcmp(line, "live audio-test"))
+  else if (!strcmp(line, "live tone-test")) {
+    live_esp32_status_t state{};
+    live_esp32_status(&state);
+    if (state.active || state.busy)
+      result = ESP_ERR_INVALID_STATE;
+    else {
+      board::wake_pause();
+      result = board::play_cue(board::Cue::Wake);
+      if (result == ESP_OK) {
+        vTaskDelay(pdMS_TO_TICKS(250));
+        result = board::play_cue(board::Cue::Standby);
+      }
+      ESP_LOGI(TAG, "Tone test: %s", esp_err_to_name(result));
+    }
+  } else if (!strcmp(line, "live audio-test"))
     result = start_job(live_esp32_audio_test);
   else if (!strcmp(line, "live jitter-test"))
     result = start_job(live_esp32_jitter_test);
@@ -168,12 +256,24 @@ void poll_board() {
   live_esp32_status_t state{};
   live_esp32_status(&state);
   const bool pressed = toggle.update(true, !gpio_get_level(boot), now);
+  if (!state.busy && !state.active) {
+    stopping = false;
+    if (session_started) {
+      session_started = false;
+      ESP_ERROR_CHECK_WITHOUT_ABORT(board::play_cue(board::Cue::Standby));
+    }
+  }
+  bool speaking = false;
+  const bool activity = board::take_audio_activity(state.muted, speaking);
+  const bool goodbye = farewell_requested(state, now, speaking);
   const bool expired = conversation.expired(
-      state.active, state.transcript_revision, now, idle_seconds,
-      board::take_audio_activity(state.muted));
+      state.active, state.transcript_revision, now, idle_seconds, activity);
   if (expired || (pressed && (state.network_required || state.active))) {
     if (expired)
       ESP_LOGI(TAG, "No conversation for %u seconds, stopping", idle_seconds);
+    command("live stop");
+  } else if (goodbye) {
+    ESP_LOGI(TAG, "Voice exit requested");
     command("live stop");
   } else if (!state.busy && !state.active && board::wifi_ready()) {
     if (pressed || (wake_enabled && board::wake_poll())) {
@@ -188,9 +288,9 @@ void poll_board() {
   if (both)
     console::show_access();
   if (louder.update(!both, !gpio_get_level(up), now))
-    board::audio_volume(board::audio_volume() + 10);
+    board::change_volume({false, 10});
   if (quieter.update(!both, !gpio_get_level(down), now))
-    board::audio_volume(std::max(10u, board::audio_volume()) - 10);
+    board::change_volume({false, -10});
   if (now - refreshed >= 200) {
     refreshed = now;
     board::display_update(state, gpio_get_level(charging));
@@ -226,6 +326,20 @@ extern "C" void app_main() {
   board::audio_init();
   static live_esp32_config_t config{};
   console::configure(config, read_network());
+  config.tools_json = board::voice_tools;
+  config.execute_tool = execute_tool;
+  static std::string prompt;
+  constexpr char rule[] =
+      "\n用户明确要求退出当前对话或告别时，委托调用 end_conversation，"
+      "设备会播放提示音，不要口头告别。不要因引用、询问、翻译或否定而结束。"
+      "用户明确要求调节本机音量时，委托调用 increase_volume、decrease_volume "
+      "或 set_volume，每次只执行一次。未指定增减幅度时用10个百分点。"
+      "根据工具返回的实际音量简短确认，未成功时不要声称已调节。";
+  prompt = config.instructions ? config.instructions : "";
+  if (prompt.size() + sizeof(rule) - 1 <= 4096) {
+    prompt += rule;
+    config.instructions = prompt.c_str();
+  }
   config.audio_open = board::audio_open;
   config.audio_close = board::audio_close;
   config.read = board::audio_read;
