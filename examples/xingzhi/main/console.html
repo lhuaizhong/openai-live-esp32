@@ -51,7 +51,7 @@ dd{margin:3px 0 0;font-weight:550;overflow-wrap:anywhere}label{display:block;fon
 <section hidden><h1>模型与服务</h1><article><h2>Live API</h2><p>填写支持 Live WebRTC 的 HTTPS 前缀。更换地址时请同时填写新密钥。</p><div class="grid" id="api"></div></article>
 <article><h2>Responses 后端</h2><div class="grid" id="responsesFields"></div></article></section>
 <section hidden><h1>语音与会话</h1><article><h2>播放与对话</h2><div class="grid" id="audio"></div></article>
-<article><h2>连接与待机</h2><div class="grid" id="connect"></div><p>待机时麦克风和网络保持连接。即时连接需要开启预连接。</p></article></section>
+<article><h2>连接与待机</h2><div class="grid" id="connect"></div><p>达到待机秒数没有对话时自动断开会话。待机时仅在本机识别唤醒词，可随时短按 BOOT 开始或结束对话。即时连接需要开启预连接。</p></article></section>
 <section hidden><h1>热点与管理</h1><article><h2>设备热点</h2><p>热点常开，访问地址为 http://192.168.4.1/。热点名可用 1 至 20 位大写字母或数字。</p><div class="grid" id="access"></div></article>
 <article><h2>访问方式</h2><p>连接热点或同一局域网后打开 http://xiaozhi.local/。也可直接使用系统概览中的设备 IP。控制台使用 HTTP，请在可信网络中操作。</p></article></section>
 <div class="bar" hidden><button type="button" id="undo">放弃修改</button><button class="primary" id="save">保存并重启</button></div>
@@ -65,7 +65,7 @@ const groups={
  api:[['base','API 地址','url'],['key','API Key','password'],['model','Live 模型']],
  responsesFields:[['responses','后端模型'],['tier','服务层级'],['search','允许联网搜索','checkbox'],['backend','后端提示词','textarea']],
  audio:[['voice','语音名称（默认 marin）'],['volume','启动音量（0–100%）','number',0,100],['buffer','播放缓冲（20–300 毫秒）','number',20,300],['greeting','开场白（最多 256 字节）','textarea'],['instructions','语音助手提示词','textarea']],
- connect:[['wake','语音唤醒','checkbox'],['idle','待机秒数（5–60，0 仅首次唤醒）','number',0,60],['preconnect','TLS 预连接','checkbox'],['instant','即时连接','checkbox']],
+ connect:[['wake','本地唤醒（你好小智）','checkbox'],['idle','待机秒数（5–60，0 不自动断开）','number',0,60],['preconnect','TLS 预连接','checkbox'],['instant','即时连接','checkbox']],
  access:[['ap','热点名称'],['apKey','热点新密码（8 位数字）','password'],['admin','新管理口令（6 位数字）','password']]
 };
 let auth='',config,current=0,polling=false,noticeTimer;

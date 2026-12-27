@@ -4,6 +4,11 @@
 
 namespace board {
 void audio_init();
+void wake_init();
+void wake_pause();
+bool wake_poll();
+bool wake_listening();
+bool take_audio_activity(bool muted);
 esp_err_t audio_open(void *);
 void audio_close(void *);
 esp_err_t audio_read(void *, int16_t *, size_t);

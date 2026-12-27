@@ -2,6 +2,14 @@
 
 仅适用于 Nologo `xingzhi-cube-0.96oled-wifi`（ESP32-S3）。本示例直接运行本项目的 Live 语音客户端，不需要小智服务端。
 
+## 本地唤醒与自动断开
+
+联网后，屏幕显示 READY 和唤醒提示时说“你好小智”，或短按 BOOT。等屏幕显示 LIVE 后再说问题。设备参考[小智的 WakeNet 实现](https://github.com/78/xiaozhi-esp32/blob/main/main/audio/wake_words/esp_wake_word.cc)，在本机用 ESP-SR 的 `wn9_nihaoxiaozhi_tts` 识别 16 kHz 单声道音频。待机音频和唤醒词不会上传。连接中、通话中及音频自检期间暂停识别。
+
+在控制台“语音 → 连接与待机”可关闭本地唤醒，或独立设置待机秒数（默认 30 秒，范围 5–60 秒，0 关闭自动断开）。计时从 LIVE 开始，检测到未静音的人声、助手播放有效音频或双方转写更新时重新计时。环境人声也可能延迟断开。超时和再次短按 BOOT 均结束 Live 会话。Wi-Fi 和控制台继续可用，TLS 预连接和即时连接按原设置运行。如需待机时完全避免向服务商发起预连接，请关闭这两项。
+
+串口发送 `live status` 可查看 `local_wake`（开关）、`listening`（当前是否本地监听）及 `idle_s`（超时秒数）。若未加载模型，仍可使用 BOOT。
+
 ## 手机和电脑访问控制台
 
 1. 同时按住音量加和音量减，屏幕显示 30 秒连接信息。`WIFI` 为热点名称，`PASSWORD` 为 WPA2 密码，`ADMIN` 为控制台管理口令。通过 USB 发送 `live web` 也可查看这三项信息。
@@ -54,7 +62,7 @@ idf.py -C examples/xingzhi build
 
 ## 备份与烧录
 
-接入原生 USB 数据口，将 YOUR_PORT 替换为设备串口。先用 `flash_id` 核实 Flash 为 16 MB，再进行完整备份。烧录会改写分区表和应用。
+接入原生 USB 数据口，将 YOUR_PORT 替换为设备串口。先用 `flash_id` 核实 Flash 为 16 MB，再进行完整备份。首次升级本地唤醒版本须完整执行下方 flash 命令，写入分区表、应用及 0x810000 处的 model 分区，保留原有 NVS。若曾在 menuconfig 禁用模型，需启用 `CONFIG_SR_WN_WN9_NIHAOXIAOZHI_TTS` 并重新编译。
 
 ```sh
 PORT=YOUR_PORT
@@ -86,9 +94,9 @@ python -m serial.tools.miniterm /dev/cu.usbmodem14201 115200 --eol LF
 
 1. 检查启动日志中的 PSRAM、屏幕方向和 Wi-Fi 状态。等待联网时灯为橙色，联网空闲时为绿色，屏幕应显示 READY。屏幕故障时仍可用串口和按键。
 2. 空闲时通过 USB 串口发送一行 `live audio-test`，确认本地测试音和说话时的麦克风峰值。此测试无需 API 会话。默认音量为 20%，按音量键每次调节 10 个百分点，也可用 `live volume 15` 精调。
-3. 短按 BOOT 启动，连接中亮紫灯，会话开启后亮蓝灯。用 `live status` 检查收发计数和播放样本。用 `live mute` 静音麦克风时亮红灯，`live unmute` 恢复。调低扬声器音量不会关闭麦克风。
+3. 说“你好小智”或短按 BOOT 启动，连接中亮紫灯，会话开启后亮蓝灯。用 `live status` 检查收发计数和播放样本。用 `live mute` 静音麦克风时亮红灯，`live unmute` 恢复。调低扬声器音量不会关闭麦克风。
 4. 再次短按 BOOT 或发送 `live stop` 结束。重复一次通话，检查没有残留音频。可用 `live transcripts` 查看文字，`live diagnostics` 查看统计。
 
 会话失败时，屏幕保留错误状态，按 BOOT 可重试。若显示 `HTTP 405`，请向服务商核实是否支持 `POST /v1/live/sessions` 和 Live WebRTC。能查询模型列表只说明模型列表接口可用。若服务商提供独立的 Live 地址，更新 `base_url` 后重新编译和烧录。串口命令 `live status` 显示最近一次失败原因，`live timing` 显示建连进度。
 
-OLED 仅显示英文状态和音量条。未实现电量百分比、自动断电或声学回声消除。若扬声器声音触发了麦克风，请降低音量。会话内的语音唤醒待机仍保持麦克风和网络连接，结束使用时请停止会话。
+OLED 仅显示英文状态和音量条。未实现电量百分比、自动断电或声学回声消除。若扬声器声音触发了麦克风，请降低音量。

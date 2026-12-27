@@ -467,13 +467,16 @@ void configure(live_esp32_config_t &cfg, board::WifiIPv4 previous) {
   cfg.responses_instructions =
       *setting("backend") ? setting("backend") : nullptr;
   cfg.responses_web_search = flag(settings, "search");
-  cfg.wake_on_speech = flag(settings, "wake");
-  cfg.idle_timeout_s =
-      cfg.wake_on_speech ? field(settings, "idle")->valueint : 0;
+  // Local WakeNet starts a full session. Never request online standby.
+  cfg.wake_on_speech = false;
+  cfg.idle_timeout_s = 0;
   cfg.playout_buffer_ms = field(settings, "buffer")->valueint;
   cfg.instant_connect = flag(settings, "instant");
   board::audio_volume(field(settings, "volume")->valueint);
 }
+
+bool wake_enabled() { return flag(settings, "wake"); }
+unsigned idle_seconds() { return field(settings, "idle")->valueint; }
 
 void start() {
   board::WifiAccessPoint ap{

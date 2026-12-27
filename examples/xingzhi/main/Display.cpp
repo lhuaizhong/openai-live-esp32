@@ -177,6 +177,8 @@ void display_update(const live_esp32_status_t &state, bool charging) {
       pixels[5 * 128 + 25 + i] = i < volume ? 0x7f : 0x41;
     if (state.network_required || state.active)
       label(35, 7, "BOOT STOP");
+    else if (online && !state.busy && wake_listening())
+      label(2, 7, "NIHAO XIAOZHI OR BOOT");
     else if (online && !state.busy)
       label(35, 7, state.session_failed ? "BOOT RETRY" : "BOOT START");
   }

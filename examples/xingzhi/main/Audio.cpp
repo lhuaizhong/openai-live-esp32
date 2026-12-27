@@ -3,6 +3,10 @@
 #include "driver/gpio.h"
 #include "driver/i2s_std.h"
 #include "esp_timer.h"
+#include "esp_log.h"
+#include "esp_wn_models.h"
+#include "esp_vad.h"
+#include "model_path.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include <algorithm>
@@ -13,6 +17,14 @@ namespace {
 constexpr size_t DESCRIPTORS = 6;
 i2s_chan_handle_t tx = nullptr, rx = nullptr;
 bool opened = false;
+const esp_wn_iface_t *wake = nullptr;
+model_iface_data_t *detector = nullptr;
+char *model_name = nullptr;
+bool listening = false;
+vad_handle_t vad = nullptr;
+std::atomic<bool> speech{false}, reply{false};
+size_t chunk = 0;
+constexpr size_t max_chunk = 1024;
 int16_t previous = 0;
 std::atomic<unsigned> volume{20};
 uint32_t starvations = 0;
@@ -26,7 +38,15 @@ bool IRAM_ATTR tx_empty(i2s_chan_handle_t, i2s_event_data_t *, void *) {
 
 } // namespace
 
+bool take_audio_activity(bool muted) {
+  const bool input = speech.exchange(false);
+  return reply.exchange(false) || (input && !muted);
+}
+
 void audio_init() {
+  vad = vad_create_with_param(VAD_MODE_3, 16000, 20, 200, 100);
+  if (!vad)
+    ESP_LOGW("Audio", "Speech detector unavailable, using transcripts");
   i2s_chan_config_t channel =
       I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
   channel.dma_desc_num = DESCRIPTORS;
@@ -57,6 +77,73 @@ void audio_init() {
   i2s_event_callbacks_t callbacks{};
   callbacks.on_send_q_ovf = tx_empty;
   ESP_ERROR_CHECK(i2s_channel_register_event_callback(tx, &callbacks, nullptr));
+}
+
+// Only app_main owns WakeNet. It releases RX before queuing any SDK job
+// and waits for the SDK to become idle before calling wake_poll again.
+void wake_init() {
+  auto *models = esp_srmodel_init("model");
+  auto *name = models && models->num > 0
+                   ? esp_srmodel_filter(models, ESP_WN_PREFIX, "nihaoxiaozhi")
+                   : nullptr;
+  wake = name ? esp_wn_handle_from_name(name) : nullptr;
+  detector = wake ? wake->create(name, DET_MODE_95) : nullptr;
+  if (detector) {
+    chunk = wake->get_samp_chunksize(detector);
+    if (chunk && chunk <= max_chunk && wake->get_samp_rate(detector) == 16000 &&
+        wake->get_channel_num(detector) == 1) {
+      model_name = name;
+      ESP_LOGI("WakeNet", "%s ready, %u samples", name, unsigned(chunk));
+      return;
+    }
+    wake->destroy(detector);
+    detector = nullptr;
+  }
+  ESP_LOGE("WakeNet", "Model unavailable, use BOOT. Check model partition");
+}
+
+bool wake_listening() { return listening; }
+
+void wake_pause() {
+  if (listening) {
+    ESP_ERROR_CHECK_WITHOUT_ABORT(i2s_channel_disable(rx));
+    listening = false;
+    // ESP-SR 2.4.7 model_clean faults on this quantized WakeNet9 model.
+    // Keep the flash mapping, but discard all acoustic history between calls.
+    wake->destroy(detector);
+    detector = nullptr;
+  }
+}
+
+bool wake_poll() {
+  if (!model_name)
+    return false;
+  if (!detector) {
+    detector = wake->create(model_name, DET_MODE_95);
+    if (!detector) {
+      ESP_LOGE("WakeNet", "Cannot restart detector, use BOOT");
+      model_name = nullptr;
+      return false;
+    }
+  }
+  if (!listening) {
+    if (i2s_channel_enable(rx) != ESP_OK)
+      return false;
+    listening = true;
+    ESP_LOGI("WakeNet", "Listening locally");
+  }
+  static int32_t words[max_chunk];
+  static int16_t pcm[max_chunk];
+  size_t bytes = 0;
+  const size_t wanted = chunk * sizeof(*words);
+  if (i2s_channel_read(rx, words, wanted, &bytes, 100) != ESP_OK ||
+      bytes != wanted) {
+    wake_pause();
+    return false;
+  }
+  for (size_t i = 0; i < chunk; ++i)
+    pcm[i] = microphone(words[i]);
+  return wake->detect(detector, pcm) > 0;
 }
 
 esp_err_t audio_open(void *) {
@@ -98,6 +185,15 @@ esp_err_t audio_read(void *, int16_t *pcm, size_t samples) {
   if (result != ESP_OK || read != sizeof(words))
     return result == ESP_OK ? ESP_FAIL : result;
   resample(words, pcm, previous);
+  // Use the native 20 ms frame before 24 kHz encoding. Some providers
+  // deliver transcripts late or omit them entirely.
+  if (vad) {
+    int16_t frame[CAPTURE];
+    for (size_t i = 0; i < CAPTURE; ++i)
+      frame[i] = microphone(words[i]);
+    if (vad_process_with_trigger(vad, frame) == VAD_SPEECH)
+      speech = true;
+  }
   return ESP_OK;
 }
 
@@ -109,8 +205,14 @@ esp_err_t audio_write(void *, const int16_t *pcm, size_t samples) {
   while (samples) {
     const auto count = std::min(samples, PLAYBACK);
     const unsigned level = volume.load();
-    for (size_t i = 0; i < count; ++i)
+    int peak = 0;
+    for (size_t i = 0; i < count; ++i) {
       words[i] = speaker(pcm[i], level);
+      peak = std::max(peak, std::abs(int(pcm[i])));
+    }
+    // Ignore silence and low-level codec noise in continuous RTP streams.
+    if (peak > 256)
+      reply = true;
     const int64_t left_ms = (deadline - esp_timer_get_time()) / 1000;
     if (left_ms <= 0)
       return ESP_ERR_TIMEOUT;

@@ -1,6 +1,7 @@
 #include "Board.hpp"
 #include "BootButton.hpp"
 #include "Console.hpp"
+#include "Conversation.hpp"
 #include "NetworkSettings.hpp"
 #include "driver/gpio.h"
 #include "driver/usb_serial_jtag.h"
@@ -61,10 +62,19 @@ esp_err_t save_network(const char *addresses) {
   return result;
 }
 
+unsigned idle_seconds = 0;
+bool wake_enabled = false;
+
+esp_err_t start_job(esp_err_t (*start)()) {
+  board::wake_pause();
+  return start();
+}
+
 void command(const char *line) {
   esp_err_t result = ESP_OK;
   if (!strcmp(line, "live start"))
-    result = board::wifi_ready() ? live_esp32_start() : ESP_ERR_INVALID_STATE;
+    result = board::wifi_ready() ? start_job(live_esp32_start)
+                                 : ESP_ERR_INVALID_STATE;
   else if (!strcmp(line, "live stop"))
     live_esp32_stop();
   else if (!strcmp(line, "live mute"))
@@ -72,11 +82,11 @@ void command(const char *line) {
   else if (!strcmp(line, "live unmute"))
     live_esp32_mute(false);
   else if (!strcmp(line, "live audio-test"))
-    result = live_esp32_audio_test();
+    result = start_job(live_esp32_audio_test);
   else if (!strcmp(line, "live jitter-test"))
-    result = live_esp32_jitter_test();
+    result = start_job(live_esp32_jitter_test);
   else if (!strcmp(line, "live peer-test"))
-    result = live_esp32_peer_test();
+    result = start_job(live_esp32_peer_test);
   else if (!strcmp(line, "live timing"))
     live_esp32_log_startup();
   else if (!strcmp(line, "live diagnostics")) {
@@ -109,6 +119,8 @@ void command(const char *line) {
              (unsigned long)state.rx_queue_drops,
              (unsigned long)state.speaker_dma_empty_events,
              (unsigned long)state.playout_rebuffers);
+    ESP_LOGI(TAG, "local_wake=%d listening=%d idle_s=%u", wake_enabled,
+             board::wake_listening(), idle_seconds);
     board::wifi_status();
   } else if (!strcmp(line, "live transcripts")) {
     live_transcript_t transcript{};
@@ -152,13 +164,25 @@ void poll_board() {
   static board::BootButton toggle, louder, quieter;
   static uint32_t refreshed = 0;
   uint32_t now = esp_timer_get_time() / 1000;
-  if (toggle.update(true, !gpio_get_level(boot), now)) {
-    live_esp32_status_t state{};
-    live_esp32_status(&state);
-    if (state.network_required || state.active)
-      command("live stop");
-    else if (!state.busy && board::wifi_ready())
+  static board::Conversation conversation;
+  live_esp32_status_t state{};
+  live_esp32_status(&state);
+  const bool pressed = toggle.update(true, !gpio_get_level(boot), now);
+  const bool expired = conversation.expired(
+      state.active, state.transcript_revision, now, idle_seconds,
+      board::take_audio_activity(state.muted));
+  if (expired || (pressed && (state.network_required || state.active))) {
+    if (expired)
+      ESP_LOGI(TAG, "No conversation for %u seconds, stopping", idle_seconds);
+    command("live stop");
+  } else if (!state.busy && !state.active && board::wifi_ready()) {
+    if (pressed || (wake_enabled && board::wake_poll())) {
+      if (!pressed)
+        ESP_LOGI(TAG, "Wake word detected");
       command("live start");
+    }
+  } else {
+    board::wake_pause();
   }
   const bool both = !gpio_get_level(up) && !gpio_get_level(down);
   if (both)
@@ -169,8 +193,6 @@ void poll_board() {
     board::audio_volume(std::max(10u, board::audio_volume()) - 10);
   if (now - refreshed >= 200) {
     refreshed = now;
-    live_esp32_status_t state{};
-    live_esp32_status(&state);
     board::display_update(state, gpio_get_level(charging));
   }
 }
@@ -210,6 +232,10 @@ extern "C" void app_main() {
   config.write = board::audio_write;
   config.output_starvations = board::audio_starvations;
   ESP_ERROR_CHECK(live_esp32_init(&config));
+  idle_seconds = console::idle_seconds();
+  wake_enabled = console::wake_enabled();
+  if (wake_enabled)
+    board::wake_init();
   console::start();
   usb_serial_jtag_driver_config_t usb = USB_SERIAL_JTAG_DRIVER_CONFIG_DEFAULT();
   ESP_ERROR_CHECK(usb_serial_jtag_driver_install(&usb));
@@ -219,7 +245,8 @@ extern "C" void app_main() {
   bool discard = false;
   for (;;) {
     char input[64];
-    int n = usb_serial_jtag_read_bytes(input, sizeof(input), pdMS_TO_TICKS(20));
+    int n = usb_serial_jtag_read_bytes(
+        input, sizeof(input), pdMS_TO_TICKS(board::wake_listening() ? 1 : 20));
     for (int i = 0; i < n; ++i) {
       if (input[i] == '\r')
         continue;

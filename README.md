@@ -183,7 +183,7 @@ uses 240 ms. See each device guide for its validation status.
 | M5Stack StackChan (K151) | CoreS3 microphones/speaker/camera and LCD; feedback pan/tilt servos | Short power press, Instant Connect, speech wake, live camera and head movement | [StackChan guide](examples/stackchan/README.md) |
 | M5Stack StackChan Cinema (K151, separate example) | Silent SD-card films with on-device semantic search, plus the same voice/camera/motion tools | Touch the film to reveal Start/Stop; transcript-driven scenes | [Cinema guide](examples/stackchan_cinema/README.md) |
 | ESP-Mosaico (ESP32-S31) | Microphone/speaker, 480 × 480 AMOLED, camera and interaction modules, IMU and haptics | Touch/AI/left-button Start/Stop; right-button mute; voice-directed camera, sensors, lights and infrared | [Mosaico guide](examples/mosaico/README.md) |
-| Nologo Xingzhi Cube 0.96 OLED Wi-Fi (experimental) | Separate I²S microphone and speaker, 128 × 64 SSD1306 | BOOT toggles a call, volume buttons, USB commands | [Xingzhi guide](examples/xingzhi/README.md) |
+| Nologo Xingzhi Cube 0.96 OLED Wi-Fi (experimental) | Separate I²S microphone and speaker, 128 × 64 SSD1306 | Local “你好小智” wake word, BOOT call toggle, idle disconnect, volume buttons, USB commands | [Xingzhi guide](examples/xingzhi/README.md) |
 | Sonatino 3.1.x | External CTIA headset with mic; no display | BOOT release starts while idle; RESET reboots; USB `live stop` closes gracefully | [Sonatino guide](examples/sonatino/README.md) |
 
 Sonatino requires its external antenna. Its BOOT button shares the audio clock
