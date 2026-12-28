@@ -1,5 +1,6 @@
 #include "Console.hpp"
 #include "Mcp.hpp"
+#include "Proxy.hpp"
 #include "../../../components/live_esp32/api_endpoint.hpp"
 #include "NetworkSettings.hpp"
 #include "cJSON.h"
@@ -205,6 +206,7 @@ const char *validate(cJSON *obj, board::WifiIPv4 &ip) {
     return "请检查音量、缓冲或待机时间";
   if (flag(obj, "instant") && !flag(obj, "preconnect"))
     return "即时连接需要开启预连接";
+  if (!proxy::valid(field(obj, "proxy"))) return "代理地址、端口或账号密码无效";
   std::string wire;
   return mcp::catalog(field(obj, "mcp"), wire);
 }
@@ -311,6 +313,29 @@ esp_err_t save(httpd_req_t *r) {
   if (strcmp(str(root, "revision"), revision))
     return reply(r, "409 Conflict", "设备已重启，请刷新页面");
   cJSON_DeleteItemFromObjectCaseSensitive(root, "revision");
+  auto proxy_cfg = field(root, "proxy");
+  auto previous = field(settings, "proxy");
+  if (proxy_cfg && cJSON_IsObject(proxy_cfg)) {
+    if (!*str(proxy_cfg, "password") && *str(proxy_cfg, "user") && previous &&
+        !strcmp(str(proxy_cfg, "host"), str(previous, "host")) &&
+        !strcmp(str(proxy_cfg, "mode"), str(previous, "mode")) &&
+        !strcmp(str(proxy_cfg, "user"), str(previous, "user")) &&
+        cJSON_Compare(field(proxy_cfg, "port"), field(previous, "port"), true)) {
+      cJSON_DeleteItemFromObjectCaseSensitive(proxy_cfg, "password");
+      cJSON_AddStringToObject(proxy_cfg, "password", str(previous, "password"));
+    }
+    if (!strcmp(str(proxy_cfg,"mode"),"off")) {
+      cJSON_DeleteItemFromObjectCaseSensitive(root,"proxy");
+      proxy_cfg = nullptr;
+    }
+  }
+  if (!strcmp(r->uri, "/proxy")) {
+    if (!board::wifi_ready()) return reply(r,"409 Conflict","请先连接 Wi-Fi");
+    if (auto error = proxy::test(proxy_cfg, str(root,"base")))
+      return reply(r,"502 Bad Gateway",error);
+    return reply(r,"200 OK", !strcmp(str(proxy_cfg,"mode"),"socks5") ?
+      "TLS 握手和 UDP 关联成功，实际语音转发需通话验证" : "HTTP 隧道和 TLS 握手成功，实时语音直连");
+  }
   if (!strcmp(r->uri, "/mcp")) {
     if (!restore_token(root))
       return reply(r, "400 Bad Request", "请检查 HTTP(S) 地址和令牌");
@@ -416,6 +441,9 @@ esp_err_t handler(httpd_req_t *r) {
     cJSON_AddBoolToObject(row, "open", !*str(row, "password"));
     cJSON_DeleteItemFromObjectCaseSensitive(row, "password");
   }
+  auto proxy_cfg = field(copy.get(), "proxy");
+  while (field(proxy_cfg, "password"))
+    cJSON_DeleteItemFromObjectCaseSensitive(proxy_cfg, "password");
   cJSON_ArrayForEach(row, field(copy.get(), "mcp")) {
     cJSON_AddBoolToObject(row, "hasToken", *str(row, "token") != 0);
     while (field(row, "token"))
@@ -519,7 +547,8 @@ void configure(live_esp32_config_t &cfg, board::WifiIPv4 previous) {
   cfg.wake_on_speech = false;
   cfg.idle_timeout_s = 0;
   cfg.playout_buffer_ms = field(settings, "buffer")->valueint;
-  cfg.instant_connect = flag(settings, "instant");
+  proxy::configure(field(settings, "proxy"));
+  cfg.instant_connect = !proxy::enabled() && flag(settings, "instant");
   board::audio_volume(field(settings, "volume")->valueint);
 }
 
@@ -531,7 +560,7 @@ void start() {
       setting("ap"), setting("apKey"), profiles,
       unsigned(cJSON_GetArraySize(field(settings, "networks")))};
   board::wifi_init(addresses, &ap);
-  live_esp32_preconnect(flag(settings, "preconnect"));
+  live_esp32_preconnect(!proxy::enabled() && flag(settings, "preconnect"));
   if (mdns_init() == ESP_OK) {
     ESP_ERROR_CHECK_WITHOUT_ABORT(mdns_hostname_set("xiaozhi"));
     ESP_ERROR_CHECK_WITHOUT_ABORT(
@@ -547,10 +576,10 @@ void start() {
     ESP_LOGE(TAG, "HTTP server unavailable");
     return;
   }
-  for (auto path : {"/", "/status", "/config", "/save", "/mcp"}) {
+  for (auto path : {"/", "/status", "/config", "/save", "/mcp", "/proxy"}) {
     httpd_uri_t route{};
     route.uri = path;
-    route.method = (!strcmp(path, "/save") || !strcmp(path, "/mcp")) ? HTTP_POST : HTTP_GET;
+    route.method = (!strcmp(path, "/save") || !strcmp(path, "/mcp") || !strcmp(path, "/proxy")) ? HTTP_POST : HTTP_GET;
     route.handler = handler;
     ESP_ERROR_CHECK(httpd_register_uri_handler(handle, &route));
   }

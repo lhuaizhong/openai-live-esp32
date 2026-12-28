@@ -3,12 +3,19 @@
 
 #include "socket.h"
 #include "utils.h"
+#ifdef ESP_PLATFORM
+// Optional board hook. -1 selects direct UDP, -2 fails closed.
+extern int live_udp_associate(struct sockaddr_in *) __attribute__((weak));
+#endif
 
 int udp_socket_open(UdpSocket *udp_socket, int family, int port) {
   return udp_socket_open_on(udp_socket, family, port, NULL);
 }
 int udp_socket_open_on(UdpSocket *udp_socket, int family, int port,
                        const char *bind_ip) {
+#ifdef ESP_PLATFORM
+  udp_socket->relay_control = -1;
+#endif
   udp_socket->last_send_errno = 0;
   udp_socket->send_errors = 0;
   int ret;
@@ -74,11 +81,27 @@ int udp_socket_open_on(UdpSocket *udp_socket, int family, int port,
     break;
   }
 
+#ifdef ESP_PLATFORM
+  if (live_udp_associate) {
+    udp_socket->relay_control = live_udp_associate(&udp_socket->relay);
+    if (udp_socket->relay_control < -1 ||
+        (udp_socket->relay_control >= 0 && family != AF_INET)) {
+      udp_socket_close(udp_socket);
+      return -1;
+    }
+  }
+#endif
   return 0;
 }
 
 void udp_socket_close(UdpSocket *udp_socket) {
   if (udp_socket->fd >= 0) {
+#ifdef ESP_PLATFORM
+    if (udp_socket->relay_control >= 0) {
+      close(udp_socket->relay_control);
+      udp_socket->relay_control = -1;
+    }
+#endif
     close(udp_socket->fd);
     udp_socket->fd = -1;
   }
@@ -117,6 +140,24 @@ int udp_socket_sendto(UdpSocket *udp_socket, Address *addr, const uint8_t *buf,
     break;
   }
 
+#ifdef ESP_PLATFORM
+  uint8_t packet[1546];
+  if (udp_socket->relay_control >= 0) {
+    if (addr->family != AF_INET || len < 0 || len > 1536) {
+      udp_socket->last_send_errno = errno = EMSGSIZE;
+      return -1;
+    }
+    packet[0] = packet[1] = packet[2] = 0;
+    packet[3] = 1;
+    memcpy(packet + 4, &addr->sin.sin_addr, 4);
+    memcpy(packet + 8, &addr->sin.sin_port, 2);
+    memcpy(packet + 10, buf, len);
+    buf = packet;
+    len += 10;
+    sa = (struct sockaddr *)&udp_socket->relay;
+    sock_len = sizeof(udp_socket->relay);
+  }
+#endif
   if ((ret = sendto(udp_socket->fd, buf, len, MSG_DONTWAIT, sa, sock_len)) <
       0) {
     const int saved_errno = errno;
@@ -134,6 +175,10 @@ int udp_socket_sendto(UdpSocket *udp_socket, Address *addr, const uint8_t *buf,
   }
 
   udp_socket->last_send_errno = 0;
+#ifdef ESP_PLATFORM
+  if (udp_socket->relay_control >= 0)
+    return ret - 10;
+#endif
   return ret;
 }
 
@@ -165,6 +210,13 @@ int udp_socket_recvfrom(UdpSocket *udp_socket, Address *addr, uint8_t *buf,
   }
 
   struct iovec iov = {.iov_base = buf, .iov_len = (size_t)len};
+#ifdef ESP_PLATFORM
+  uint8_t packet[1546];
+  if (udp_socket->relay_control >= 0) {
+    iov.iov_base = packet;
+    iov.iov_len = sizeof(packet);
+  }
+#endif
   struct msghdr msg = {.msg_name = sa,
                        .msg_namelen = sock_len,
                        .msg_iov = &iov,
@@ -177,6 +229,18 @@ int udp_socket_recvfrom(UdpSocket *udp_socket, Address *addr, uint8_t *buf,
   if (msg.msg_flags & MSG_TRUNC)
     return 0;
 
+#ifdef ESP_PLATFORM
+  if (udp_socket->relay_control >= 0) {
+    if (ret <= 10 || ret - 10 > len || sin.sin_port != udp_socket->relay.sin_port ||
+        sin.sin_addr.s_addr != udp_socket->relay.sin_addr.s_addr ||
+        packet[0] || packet[1] || packet[2] || packet[3] != 1)
+      return 0;
+    memcpy(&sin.sin_addr, packet + 4, 4);
+    memcpy(&sin.sin_port, packet + 8, 2);
+    ret -= 10;
+    memcpy(buf, packet + 10, ret);
+  }
+#endif
   if (addr) {
     switch (udp_socket->bind_addr.family) {
     case AF_INET6:

@@ -954,7 +954,12 @@ bool https_offer(const std::vector<char> &body, std::vector<char> &answer,
   };
   // Never forward a project key to a redirect target.
   http.disable_auto_redirect = true;
-  auto warm_transport = preparing ? nullptr : take_preconnection();
+  const auto proxy = live_https::proxy_factory;
+  auto warm_transport = proxy ? proxy() : preparing ? nullptr : take_preconnection();
+  if (proxy && !warm_transport) {
+    error("Proxy transport unavailable");
+    return false;
+  }
   http.transport = warm_transport;
   if (!preparing && stop) {
     if (warm_transport)
@@ -975,7 +980,7 @@ bool https_offer(const std::vector<char> &body, std::vector<char> &answer,
   esp_http_client_set_header(client, "Content-Type", "application/json");
   int body_length = strlen(body.data());
   esp_err_t result = esp_http_client_open(client, body_length);
-  if (result != ESP_OK && warm_transport && !stop) {
+  if (result != ESP_OK && warm_transport && !proxy && !stop) {
     // open() sends headers only. The nonempty session JSON has not been sent,
     // so replacing a stale cached socket here cannot duplicate a session.
     // Never retry once write() starts, even if the response is lost.
@@ -998,7 +1003,7 @@ bool https_offer(const std::vector<char> &body, std::vector<char> &answer,
   }
   portENTER_CRITICAL(&status_lock);
   if (!preparing)
-    status.https_preconnected = warm_transport && result == ESP_OK;
+    status.https_preconnected = !proxy && warm_transport && result == ESP_OK;
   portEXIT_CRITICAL(&status_lock);
   int sent = 0;
   while (result == ESP_OK && sent < body_length) {
@@ -1058,7 +1063,8 @@ bool https_offer(const std::vector<char> &body, std::vector<char> &answer,
     char message_text[96];
     snprintf(message_text, sizeof(message_text),
              "Live request failed (HTTP %d)", code);
-    error(unavailable ? "Check Live model access" : message_text);
+    error(proxy && !code ? "Proxy or TLS connection failed" :
+          unavailable ? "Check Live model access" : message_text);
     return false;
   }
   received = total;
@@ -1854,7 +1860,7 @@ void control(void *) {
         discard_preparation();
       const auto previous = preconnection.state;
       preconnection.idle(esp_timer_get_time() / 1000, network_generation.load(),
-                         preconnect_enabled.load() && !config.exchange_sdp);
+                         preconnect_enabled.load() && !live_https::proxy_factory && !config.exchange_sdp);
       if (preconnection.state == PreconnectState::Ready &&
           previous != PreconnectState::Ready)
         ESP_LOGI(TAG, "preconnect ready handshake_ms=%lld",

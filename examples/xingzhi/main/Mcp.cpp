@@ -1,4 +1,5 @@
 #include "Mcp.hpp"
+#include "Proxy.hpp"
 #include "esp_crt_bundle.h"
 #include "esp_http_client.h"
 #include "esp_timer.h"
@@ -78,6 +79,13 @@ struct Client {
     cfg.event_handler = header;
     cfg.user_data = this;
     cfg.buffer_size_tx = 2048;
+    const bool proxied = proxy::route_mcp(cfg.url);
+    if (proxied) {
+      cfg.transport = proxy::transport(!strncmp(cfg.url, "https://", 8));
+      if (!cfg.transport) return fail("代理初始化失败");
+    }
+    std::unique_ptr<esp_transport_item_t, decltype(&esp_transport_destroy)>
+        tunnel(cfg.transport, esp_transport_destroy);
     auto h = esp_http_client_init(&cfg);
     if (!h)
       return own(nullptr);

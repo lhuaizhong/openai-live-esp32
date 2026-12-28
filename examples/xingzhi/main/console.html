@@ -12,7 +12,7 @@ b{font-size:17px}small,p{color:var(--muted)}header small{color:#afd3cc}main{max-
 h1{font-size:26px;margin:0 0 20px}h2{font-size:17px;margin:0 0 16px}p{font-size:14px;margin:8px 0 18px}
 article,#login{background:white;border-radius:16px;border:1px solid #dae4e3;padding:24px;margin:0 0 18px}
 #login{max-width:410px;margin:9vh auto;box-shadow:0 12px 36px #143a3810}#login button{width:100%;margin-top:18px}
-button,input,textarea{font:inherit;border-radius:9px;border:1px solid #bccfce;padding:10px 12px;color:inherit;background:white}
+button,input,textarea,select{font:inherit;border-radius:9px;border:1px solid #bccfce;padding:10px 12px;color:inherit;background:white}
 button{cursor:pointer;font-weight:600}button:hover{border-color:var(--teal)}button:disabled{opacity:.55;cursor:wait}
 .primary,nav button.active{background:var(--teal);border-color:transparent;color:white}nav{align-items:stretch;flex-direction:column;gap:6px}
 nav button{text-align:left;border-color:transparent;background:transparent}
@@ -47,6 +47,20 @@ dd{margin:3px 0 0;font-weight:550;overflow-wrap:anywhere}label{display:block;fon
 <section hidden><h1>网络设置</h1>
 <article><h2>Wi-Fi 网络</h2><p>自动选择信号最强的已保存网络。已有网络的密码留空即可保留。</p><div id="rows"></div><button type="button" id="add">＋ 添加网络</button></article>
 <article><h2>设备 IPv4</h2><label><input type="checkbox" id="static"> 使用静态地址</label><p>关闭后通过 DHCP 自动获取。此设置适用于所有 Wi-Fi 网络。</p><div class="grid" id="ips"></div></article>
+<article><h2>代理服务器</h2>
+<label>代理模式 <select id="proxyMode"><option value="off">关闭（直连）</option><option value="http">HTTP CONNECT</option><option value="socks5">SOCKS5</option></select></label>
+<div id="proxyFields" hidden>
+<p id="proxyHelp"></p>
+<div class="grid">
+<label>服务器地址<input id="proxyHost" placeholder="IP 或域名，不含协议"></label>
+<label>端口<input type="number" min="1" max="65535" id="proxyPort"></label>
+<label>用户名（可选）<input id="proxyUser" autocomplete="off"></label>
+<label>密码<input id="proxyPass" type="password" autocomplete="new-password" placeholder="同一代理和账号留空保留"></label>
+<label class="wide"><input type="checkbox" id="proxyMcp"> 同时代理外网 MCP 服务</label>
+</div>
+<p>私有 IPv4、单标签主机名、.local 和 .lan 的 MCP 服务直连。启用代理会暂停预连接和即时连接。仅在可信网络输入凭据，保存关闭会清除代理配置。</p>
+<button type="button" id="testProxy">测试代理</button><p id="proxyResult" role="status"></p>
+</div></article>
 </section>
 <section hidden><h1>模型与服务</h1><article><h2>Live API</h2><p>填写支持 Live WebRTC 的 HTTPS 前缀。更换地址时请同时填写新密钥。</p><div class="grid" id="api"></div></article>
 <article><h2>Responses 后端</h2><div class="grid" id="responsesFields"></div></article></section>
@@ -151,7 +165,29 @@ function addServer(saved={}){
  $('servers').append(card);countTools();
 }
 $('addServer').onclick=()=>addServer();
+function proxyConfig(){
+ return {mode:$('proxyMode').value,host:$('proxyHost').value.trim(),port:Number($('proxyPort').value),user:$('proxyUser').value,password:$('proxyPass').value,mcp:$('proxyMcp').checked};
+}
+$('proxyMode').onchange=()=>{
+ const mode=$('proxyMode').value;
+ $('proxyFields').hidden=mode==='off';
+ $('proxyHelp').textContent=mode==='http'?'Live API 通过 HTTP CONNECT 建连，实时语音 UDP 直连。':'Live API 和实时语音均走代理，服务器必须支持 UDP ASSOCIATE。';
+ $('proxyResult').textContent='';
+};
+for(const id of ['proxyHost','proxyPort','proxyUser','proxyMode']){
+ $(id).addEventListener('input',()=>{$('proxyPass').value='';$('proxyResult').textContent=''});
+}
+$('testProxy').onclick=async()=>{
+ $('testProxy').disabled=true;$('proxyResult').textContent='正在测试…';
+ try{$('proxyResult').textContent=await request('/proxy',{revision:config.revision,proxy:proxyConfig(),base:$('base').value})}
+ catch(e){$('proxyResult').textContent=e.message}
+ finally{$('testProxy').disabled=false}
+};
 function fill(){
+ const proxy=config.proxy||{};
+ $('proxyMode').value=proxy.mode||'off';$('proxyHost').value=proxy.host||'';
+ $('proxyPort').value=proxy.port||7890;$('proxyUser').value=proxy.user||'';
+ $('proxyPass').value='';$('proxyMcp').checked=!!proxy.mcp;$('proxyMode').onchange();
  $('servers').replaceChildren();(config.mcp||[]).forEach(addServer);countTools();
  for(const id of fields){
   const el=$(id);
@@ -160,7 +196,7 @@ function fill(){
  $('static').onchange();$('rows').replaceChildren();config.networks.forEach(network);
 }
 async function request(path,obj){
- const options={headers:{'X-Cube-Admin':auth},cache:'no-store',signal:AbortSignal.timeout?.(10000)};
+ const options={headers:{'X-Cube-Admin':auth},cache:'no-store',signal:AbortSignal.timeout?.(path==='/proxy'?18000:10000)};
  if(obj){options.method='POST';options.headers['Content-Type']='application/json';options.body=JSON.stringify(obj)}
  const res=await fetch(path,options);
  if(!res.ok)throw Error(await res.text());
@@ -202,7 +238,7 @@ $('login').onsubmit=async e=>{
 $('undo').onclick=()=>{fill();notify('已恢复保存的设置')};
 $('edit').onsubmit=async e=>{
  e.preventDefault();
- const obj={revision:config.revision,mcp:servers()};
+ const obj={revision:config.revision,mcp:servers(),proxy:proxyConfig()};
  for(const s of obj.mcp)s.tools=s.tools.map(({name})=>({name}));
  if(obj.mcp.some(s=>!s.label||!s.url||(s.enabled&&!s.tools.length))){
   select(4);return notify('请填写服务器名称和地址，并为启用的服务器选择工具');

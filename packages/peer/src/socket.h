@@ -5,6 +5,10 @@
 
 typedef struct UdpSocket {
   int fd;
+#ifdef ESP_PLATFORM
+  int relay_control;
+  struct sockaddr_in relay;
+#endif
   int last_send_errno;
   uint32_t send_errors;
   Address bind_addr;
