@@ -4,6 +4,8 @@
 
 namespace board {
 void audio_init();
+void alarm_frame(int64_t elapsed_us);
+void alarm_stop();
 void wake_init();
 void wake_pause();
 bool wake_poll();

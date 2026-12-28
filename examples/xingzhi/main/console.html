@@ -64,7 +64,15 @@ dd{margin:3px 0 0;font-weight:550;overflow-wrap:anywhere}label{display:block;fon
 </section>
 <section hidden><h1>模型与服务</h1><article><h2>Live API</h2><p>填写支持 Live WebRTC 的 HTTPS 前缀。更换地址时请同时填写新密钥。</p><div class="grid" id="api"></div></article>
 <article><h2>Responses 后端</h2><div class="grid" id="responsesFields"></div></article></section>
-<section hidden><h1>语音与会话</h1><article><h2>播放与对话</h2><div class="grid" id="audio"></div></article>
+<section hidden><h1>语音与会话</h1>
+<article><h2>一次性闹钟</h2>
+<div class="grid"><label>本机时间<input id="alarmTime" type="datetime-local"></label>
+<label>取消闹钟编号<input id="alarmId" type="number" min="1"></label></div>
+<div class="row"><button type="button" id="alarmAdd">添加</button><button type="button" id="alarmList">查询</button><button type="button" id="alarmCancel">取消</button></div>
+<p id="alarmResult" style="white-space:pre-line" role="status"></p>
+<p>闹钟操作立即生效。设备未校时时，登录会使用浏览器时间。时区修改需保存并重启，已设闹钟按原定时刻响铃。</p>
+<div class="grid" id="clock"></div><button type="button" id="useZone">采用浏览器当前时区偏移</button>
+</article><article><h2>播放与对话</h2><div class="grid" id="audio"></div></article>
 <article><h2>连接与待机</h2><div class="grid" id="connect"></div><p>达到待机秒数没有对话时自动断开会话。待机时仅在本机识别唤醒词，可随时短按 BOOT 开始或结束对话。即时连接需要开启预连接。</p></article></section>
 <section hidden><h1>外部工具 · MCP</h1>
 <article><div class="row"><b id="mcpCount"></b><button type="button" id="addServer">＋ 添加服务器</button></div>
@@ -80,6 +88,7 @@ dd{margin:3px 0 0;font-weight:550;overflow-wrap:anywhere}label{display:block;fon
 'use strict';
 const $=id=>document.getElementById(id);
 const groups={
+ clock:[['zone','UTC 偏移（分钟，东八区为 480）','number',-720,840]],
  ips:[['ip','设备 IP'],['mask','子网掩码'],['gateway','默认网关'],['dns','主 DNS'],['backup','备用 DNS（可选）']],
  api:[['base','API 地址','url'],['key','API Key','password'],['model','Live 模型']],
  responsesFields:[['responses','后端模型'],['tier','服务层级'],['search','允许联网搜索','checkbox'],['backend','后端提示词','textarea']],
@@ -202,6 +211,16 @@ async function request(path,obj){
  if(!res.ok)throw Error(await res.text());
  return obj?res.text():res.json();
 }
+$('useZone').onclick=()=>$('zone').value=-new Date().getTimezoneOffset();
+async function alarmAction(action,params={}){
+ try{
+  $('alarmResult').textContent=await request('/alarm',{revision:config.revision,action,...params});
+  if(action!=='list')await alarmAction('list');
+ }catch(e){$('alarmResult').textContent=e.message}
+}
+$('alarmList').onclick=()=>alarmAction('list');
+$('alarmAdd').onclick=()=>alarmAction('add',{time:$('alarmTime').value.replace('T',' ')});
+$('alarmCancel').onclick=()=>alarmAction('cancel',{id:$('alarmId').valueAsNumber});
 function details(id,rows){
  $(id).replaceChildren();
  for(const [name,value] of Object.entries(rows)){
@@ -218,12 +237,13 @@ async function refresh(){
   $('signal').textContent=s.ssid?s.rssi+' dBm · 信道 '+s.channel:'热点可用';
   details('net',{'设备 IP':s.ip,'分配方式':config.static?'静态 IPv4':'DHCP','子网掩码':s.mask,'默认网关':s.gateway,'主 DNS':s.dns,'备用 DNS':s.backup,'热点名称':config.ap,'热点 IP':s.apIp,'热点连接数':String(s.clients),'MAC 地址':s.mac});
   const mb=n=>(n/1048576).toFixed(1)+' MiB';
-  details('sys',{'芯片':'ESP32-S3','运行时间':Math.floor(s.uptime/3600)+' 小时 '+Math.floor(s.uptime/60)%60+' 分 '+s.uptime%60+' 秒','会话状态':s.status,'TLS 预连接':s.tls?'已就绪':'未就绪','当前音量':s.volume+'%','内部可用内存':Math.round(s.heap/1024)+' KiB','PSRAM 可用 / 总计':mb(s.psram)+' / '+mb(s.ramTotal),'Flash':mb(s.flash),'固件版本':s.version,'构建日期':s.build,'ESP-IDF':s.idf});
+  details('sys',{'本机时间':s.localTime||'待校时','闹钟':s.ringing?'响铃中':s.alarmCount+' 个','芯片':'ESP32-S3','运行时间':Math.floor(s.uptime/3600)+' 小时 '+Math.floor(s.uptime/60)%60+' 分 '+s.uptime%60+' 秒','会话状态':s.status,'TLS 预连接':s.tls?'已就绪':'未就绪','当前音量':s.volume+'%','内部可用内存':Math.round(s.heap/1024)+' KiB','PSRAM 可用 / 总计':mb(s.psram)+' / '+mb(s.ramTotal),'Flash':mb(s.flash),'固件版本':s.version,'构建日期':s.build,'ESP-IDF':s.idf});
  }catch(e){$('summaryText').textContent='设备连接中断';$('signal').textContent='正在重试'}
  finally{polling=false}
 }
 function select(index){
  current=index;
+ if(index===3)alarmAction('list');
  document.querySelectorAll('nav button').forEach((b,i)=>b.classList.toggle('active',index===i));
  document.querySelectorAll('section').forEach((s,i)=>s.hidden=index!==i);
  document.querySelector('.bar').hidden=index===0;window.scrollTo(0,0);refresh();
@@ -232,7 +252,9 @@ document.querySelectorAll('nav button').forEach((b,i)=>b.onclick=()=>select(i));
 $('logout').onclick=()=>location.reload();
 $('login').onsubmit=async e=>{
  e.preventDefault();auth=$('token').value.trim().toUpperCase();
- try{config=await request('/config');fill();$('token').value='';$('login').hidden=true;$('app').hidden=false;$('logout').hidden=false;select(0)}
+ try{config=await request('/config');
+  await request('/alarm',{revision:config.revision,action:'sync',utc:Math.floor(Date.now()/1000)}).catch(()=>{});
+  fill();$('token').value='';$('login').hidden=true;$('app').hidden=false;$('logout').hidden=false;select(0)}
  catch(err){notify(err.message)}
 };
 $('undo').onclick=()=>{fill();notify('已恢复保存的设置')};

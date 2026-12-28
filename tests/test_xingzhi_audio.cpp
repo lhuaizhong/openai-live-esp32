@@ -1,4 +1,5 @@
 #include "AudioFormat.hpp"
+#include "Alarm.hpp"
 #include "Conversation.hpp"
 #include "Farewell.hpp"
 #include "VoiceTools.hpp"
@@ -7,6 +8,27 @@
 
 int main() {
   using namespace board;
+  setenv("TZ", "UTC0", 1);
+  tzset();
+  constexpr int64_t midnight = 1704038400; // 2024-01-01 00:00 UTC+8
+  assert(alarms::target("00:01", midnight - 1, 480) == midnight + 60);
+  assert(alarms::target("00:00", midnight, 480) == midnight + 86400);
+  assert(alarms::target("2024-01-01 00:00", midnight, 480) == 0);
+  assert(alarms::target("2024-02-30 12:00", midnight, 480) == 0);
+  assert(alarms::target("2024-02-29 12:00", midnight, 480) > midnight);
+  assert(alarms::target("24:00", midnight, 480) == 0);
+  assert(alarms::target("2024-01-01 00:00", midnight, -300) == midnight + 46800);
+  alarms::Schedule queue;
+  auto later = queue.add(midnight + 120);
+  auto first = queue.add(midnight + 60);
+  assert(!queue.ready(midnight + 59));
+  assert(queue.ready(midnight + 120) == first);
+  assert(queue.remove(first) && !queue.remove(first));
+  assert(queue.ready(midnight + 120) == later);
+  assert(queue.remove(later) && !queue.ready(midnight + 120));
+  for (int i = 0; i < 8; ++i)
+    assert(queue.add(midnight + i));
+  assert(!queue.add(midnight + 100) && queue.count() == 8);
   // The two pulses must fit in the DMA buffer with a silent gap and tail.
   assert(cue_envelope(PLAYBACK, true) > 0);
   assert(cue_envelope(4 * PLAYBACK, true) > 0);
@@ -16,7 +38,7 @@ int main() {
     assert(cue_envelope(5 * PLAYBACK + i, false) == 0);
   }
   auto *tools = cJSON_Parse(voice_tools);
-  assert(cJSON_IsArray(tools) && cJSON_GetArraySize(tools) == 2);
+  assert(cJSON_IsArray(tools) && cJSON_GetArraySize(tools) == 3);
   cJSON_Delete(tools);
   std::atomic<unsigned> level{20};
   auto invoke = [&](const char *name, const char *args) -> int {

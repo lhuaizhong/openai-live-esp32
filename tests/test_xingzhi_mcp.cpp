@@ -10,8 +10,8 @@ int main() {
   assert(wire.find("private-value") == std::string::npos);
   assert(wire.find("192.168.") == std::string::npos);
   auto list = mcp::own(cJSON_Parse(wire.c_str()));
-  assert(cJSON_GetArraySize(list.get()) == 3);
-  assert(!strcmp(mcp::str(cJSON_GetArrayItem(list.get(), 2), "name"), "call_mcp_tool"));
+  assert(cJSON_GetArraySize(list.get()) == 4);
+  assert(!strcmp(mcp::str(cJSON_GetArrayItem(list.get(), 3), "name"), "call_mcp_tool"));
   assert(wire.find("light.on") == std::string::npos);
   auto server = config->child;
   auto tools = mcp::get(server, "tools");

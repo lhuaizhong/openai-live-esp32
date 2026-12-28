@@ -17,6 +17,8 @@ struct WifiAccessPoint {
 void wifi_init(const WifiIPv4 &addresses = {}, const WifiAccessPoint *ap = nullptr);
 void wifi_ip_status();
 bool wifi_ready();
+bool clock_synced();
+bool seed_clock(int64_t utc);
 void wifi_next();
 void wifi_status();
 } // namespace board

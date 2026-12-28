@@ -1,4 +1,5 @@
 #include "Board.hpp"
+#include "Alarm.hpp"
 #include "BootButton.hpp"
 #include "Console.hpp"
 #include "Conversation.hpp"
@@ -78,6 +79,15 @@ esp_err_t execute_tool(void *, const char *name, const char *args, char *result,
   if (!strcmp(name, "call_mcp_tool"))
     return mcp::call(console::servers(), args, result, capacity, cancelled, ctx)
                ? ESP_OK : ESP_FAIL;
+  if (!strcmp(name, "manage_alarm")) {
+    if (cancelled(ctx))
+      return ESP_ERR_INVALID_STATE;
+    auto input = mcp::own(cJSON_ParseWithOpts(args, nullptr, true));
+    if (!strcmp(mcp::str(input.get(), "action"), "sync"))
+      return ESP_ERR_INVALID_ARG;
+    return alarms::submit(input.get(), result, capacity, cancelled, ctx)
+               ? ESP_OK : ESP_FAIL;
+  }
   const bool end = !strcmp(name, "end_conversation");
   board::VolumeChange change{};
   cJSON *obj = cJSON_ParseWithOpts(args, nullptr, true);
@@ -145,10 +155,20 @@ esp_err_t start_job(esp_err_t (*start)()) {
 
 void command(const char *line) {
   esp_err_t result = ESP_OK;
-  if (!strcmp(line, "live start")) {
+  if (!strncmp(line, "live clock ", 11)) {
+    char *end;
+    auto utc = strtoll(line + 11, &end, 10);
+    if (*end || !board::seed_clock(utc))
+      result = ESP_ERR_INVALID_ARG;
+  } else if (!strncmp(line, "live alarm ", 11)) {
+    char value[512]{};
+    result = execute_tool(nullptr, "manage_alarm", line + 11, value,
+                          sizeof(value), [](void *) { return false; }, nullptr);
+    ESP_LOGI(TAG, "%s", value);
+  } else if (!strcmp(line, "live start")) {
     live_esp32_status_t state{};
     live_esp32_status(&state);
-    if (state.busy || state.active || !board::wifi_ready())
+    if (state.busy || state.active || alarms::ringing() || !board::wifi_ready())
       result = ESP_ERR_INVALID_STATE;
     else {
       board::wake_pause();
@@ -274,10 +294,15 @@ void poll_board() {
   static board::Conversation conversation;
   live_esp32_status_t state{};
   live_esp32_status(&state);
-  const bool pressed = toggle.update(true, !gpio_get_level(boot), now);
+  alarms::poll();
+  bool pressed = toggle.update(true, !gpio_get_level(boot), now);
+  if (alarms::ringing() && pressed) {
+    alarms::dismiss();
+    pressed = false;
+  }
   if (!state.busy && !state.active) {
     stopping = false;
-    if (session_started) {
+    if (session_started && !alarms::ringing()) {
       session_started = false;
       ESP_ERROR_CHECK_WITHOUT_ABORT(board::play_cue(board::Cue::Standby));
     }
@@ -294,7 +319,7 @@ void poll_board() {
   } else if (goodbye) {
     ESP_LOGI(TAG, "Voice exit requested");
     command("live stop");
-  } else if (!state.busy && !state.active && board::wifi_ready()) {
+  } else if (!alarms::ringing() && !state.busy && !state.active && board::wifi_ready()) {
     if (pressed || (wake_enabled && board::wake_poll())) {
       if (!pressed)
         ESP_LOGI(TAG, "Wake word detected");
@@ -350,6 +375,7 @@ extern "C" void app_main() {
   constexpr char rule[] =
       "\n用户明确要求退出当前对话或告别时，委托调用 end_conversation，"
       "设备会播放提示音，不要口头告别。不要因引用、询问、翻译或否定而结束。"
+      "用户要求设置、查询或取消本机闹钟时，调用 manage_alarm，按实际结果确认。不同闹钟按编号区分。等到闹钟响起时可短按 BOOT 停止。"
       "用户询问当前本机音量时，调用 control_volume 的 get 操作读取实时值，按百分比回答。"
       "用户明确要求调节本机音量时，委托调用 control_volume，每次只执行一次。未指定增减幅度时用10个百分点。"
       "根据工具返回的实际音量简短确认，未成功时不要声称已调节。";
@@ -383,7 +409,7 @@ extern "C" void app_main() {
   for (;;) {
     char input[64];
     int n = usb_serial_jtag_read_bytes(
-        input, sizeof(input), pdMS_TO_TICKS(board::wake_listening() ? 1 : 20));
+        input, sizeof(input), pdMS_TO_TICKS(board::wake_listening() || alarms::ringing() ? 1 : 20));
     for (int i = 0; i < n; ++i) {
       if (input[i] == '\r')
         continue;

@@ -1,4 +1,5 @@
 #include "Board.hpp"
+#include "Alarm.hpp"
 #include "Console.hpp"
 #include "driver/i2c_master.h"
 #include "driver/rmt_tx.h"
@@ -156,6 +157,8 @@ void display_update(const live_esp32_status_t &state, bool charging) {
       title = http_error;
     }
   }
+  if (alarms::ringing())
+    title = "ALARM";
   static uint8_t last[sizeof(pixels)];
   memset(pixels, 0, sizeof(pixels));
   if (console::access_visible()) {
@@ -175,7 +178,7 @@ void display_update(const live_esp32_status_t &state, bool charging) {
     const unsigned volume = audio_volume();
     for (unsigned i = 0; i < 100; ++i)
       pixels[5 * 128 + 25 + i] = i < volume ? 0x7f : 0x41;
-    if (state.network_required || state.active)
+    if (alarms::ringing() || state.network_required || state.active)
       label(35, 7, "BOOT STOP");
     else if (online && !state.busy && wake_listening())
       label(2, 7, "NIHAO XIAOZHI OR BOOT");

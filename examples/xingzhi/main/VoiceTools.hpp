@@ -10,6 +10,10 @@ constexpr char voice_tools[] = R"json([{
   "description":"仅当用户明确要求结束当前语音会话、挂断或告别时调用。询问用法、翻译、引用、否定、退出其他应用均不要调用。设备会播放提示音。",
   "parameters":{"type":"object","properties":{},"required":[],"additionalProperties":false}
 },{
+  "type":"function","name":"manage_alarm","strict":false,
+  "description":"本机一次性闹钟。list 查询本机时间和闹钟编号。add 设置，使用 time（本机时间 YYYY-MM-DD HH:MM 或下一次 HH:MM）或 seconds（多少秒后），二选一。涉及明天等日期先查询本机时间。cancel 按 id 取消，先查询确认编号。只在用户明确要求时操作。",
+  "parameters":{"type":"object","properties":{"action":{"type":"string","enum":["add","list","cancel"]},"time":{"type":"string"},"seconds":{"type":"integer","minimum":1,"maximum":31536000},"id":{"type":"integer","minimum":1}},"required":["action"],"additionalProperties":false}
+},{
   "type":"function","name":"control_volume","strict":false,
   "description":"读取或调节本机扬声器。get 查询当前音量，不传 value。increase 增大、decrease 减小，value 是增减的百分点，未指定填 10。set 将音量设为 value%，0 静音，100 最大。返回实际音量 volume_percent。",
   "parameters":{"type":"object","properties":{"action":{"type":"string","enum":["get","increase","decrease","set"]},"value":{"type":["integer","null"],"minimum":0,"maximum":100,"description":"查询时省略或填 null，设置时必须填写。"}},"required":["action"],"additionalProperties":false}

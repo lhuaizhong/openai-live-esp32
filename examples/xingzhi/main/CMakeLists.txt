@@ -1,4 +1,4 @@
-idf_component_register(SRCS "main.cpp" "Proxy.cpp" "Mcp.cpp" "Console.cpp" "Audio.cpp" "Display.cpp" "../../common/StandaloneWifi.cpp"
+idf_component_register(SRCS "main.cpp" "Alarm.cpp" "Proxy.cpp" "Mcp.cpp" "Console.cpp" "Audio.cpp" "Display.cpp" "../../common/StandaloneWifi.cpp"
     EMBED_TXTFILES "console.html"
     INCLUDE_DIRS "." "../../common"
     PRIV_INCLUDE_DIRS "$ENV{LIVE_VOICE_PRIVATE_DIR}"

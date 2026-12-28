@@ -1,4 +1,5 @@
 #include "Console.hpp"
+#include "Alarm.hpp"
 #include "Mcp.hpp"
 #include "Proxy.hpp"
 #include "../../../components/live_esp32/api_endpoint.hpp"
@@ -110,6 +111,7 @@ cJSON *defaults(board::WifiIPv4 previous) {
   cJSON_AddNumberToObject(obj, "volume", 20);
   cJSON_AddNumberToObject(obj, "buffer", 120);
   cJSON_AddNumberToObject(obj, "idle", 30);
+  cJSON_AddNumberToObject(obj, "zone", 480);
   return obj;
 }
 esp_err_t persist(const cJSON *obj) {
@@ -200,6 +202,8 @@ const char *validate(cJSON *obj, board::WifiIPv4 &ip) {
       strlen(str(obj, "instructions")) > 4096 ||
       strlen(str(obj, "backend")) > 4096)
     return "提示词、开场白或服务层级过长";
+  if (!number(obj, "zone", -720, 840))
+    return "请检查时区偏移";
   if (!number(obj, "volume", 0, 100) || !number(obj, "buffer", 20, 300) ||
       !number(obj, "idle", 0, 60) ||
       (field(obj, "idle")->valueint && field(obj, "idle")->valueint < 5))
@@ -274,6 +278,7 @@ void system_info(cJSON *out) {
   cJSON_AddBoolToObject(out, "tls", state.preconnect_ready);
   cJSON_AddStringToObject(out, "status", state.status);
   cJSON_AddNumberToObject(out, "volume", board::audio_volume());
+  alarms::status(out);
 }
 
 // Never send stored credentials to a different endpoint or back to the UI.
@@ -313,6 +318,13 @@ esp_err_t save(httpd_req_t *r) {
   if (strcmp(str(root, "revision"), revision))
     return reply(r, "409 Conflict", "设备已重启，请刷新页面");
   cJSON_DeleteItemFromObjectCaseSensitive(root, "revision");
+  if (!strcmp(r->uri, "/alarm")) {
+    char result[512]{};
+    const bool ok = alarms::execute(root, result, sizeof(result));
+    return reply(r, ok ? "200 OK" : "400 Bad Request", result);
+  }
+  if (!field(root, "zone"))
+    cJSON_AddNumberToObject(root, "zone", field(settings, "zone")->valueint);
   auto proxy_cfg = field(root, "proxy");
   auto previous = field(settings, "proxy");
   if (proxy_cfg && cJSON_IsObject(proxy_cfg)) {
@@ -512,6 +524,8 @@ void configure(live_esp32_config_t &cfg, board::WifiIPv4 previous) {
   const bool migrate = settings && strlen(setting("admin")) >= 12;
   if (migrate)
     generate_access(settings);
+  if (settings && !field(settings, "zone"))
+    cJSON_AddNumberToObject(settings, "zone", 480);
   if (settings && !field(settings, "voice"))
     cJSON_AddStringToObject(settings, "voice", "marin");
   if (!settings || validate(settings, addresses)) {
@@ -531,6 +545,7 @@ void configure(live_esp32_config_t &cfg, board::WifiIPv4 previous) {
   }
   static std::string wire;
   cfg.tools_json = mcp::catalog(servers(), wire) ? board::voice_tools : wire.c_str();
+  alarms::init(field(settings, "zone")->valueint);
   cfg.api_key = setting("key");
   cfg.base_url = setting("base");
   cfg.model = setting("model");
@@ -576,10 +591,10 @@ void start() {
     ESP_LOGE(TAG, "HTTP server unavailable");
     return;
   }
-  for (auto path : {"/", "/status", "/config", "/save", "/mcp", "/proxy"}) {
+  for (auto path : {"/", "/status", "/config", "/save", "/mcp", "/proxy", "/alarm"}) {
     httpd_uri_t route{};
     route.uri = path;
-    route.method = (!strcmp(path, "/save") || !strcmp(path, "/mcp") || !strcmp(path, "/proxy")) ? HTTP_POST : HTTP_GET;
+    route.method = (!strcmp(path, "/save") || !strcmp(path, "/mcp") || !strcmp(path, "/proxy") || !strcmp(path, "/alarm")) ? HTTP_POST : HTTP_GET;
     route.handler = handler;
     ESP_ERROR_CHECK(httpd_register_uri_handler(handle, &route));
   }

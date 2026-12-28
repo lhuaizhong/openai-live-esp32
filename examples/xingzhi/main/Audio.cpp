@@ -13,12 +13,16 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <mutex>
+#include "Alarm.hpp"
 
 namespace board {
 namespace {
 constexpr size_t DESCRIPTORS = 6;
 i2s_chan_handle_t tx = nullptr, rx = nullptr;
 bool opened = false;
+std::mutex speaker_lock;
+bool alarm_only = false;
 const esp_wn_iface_t *wake = nullptr;
 model_iface_data_t *detector = nullptr;
 char *model_name = nullptr;
@@ -151,7 +155,8 @@ bool wake_poll() {
 // WakeNet has released RX and the SDK audio tasks are stopped. Preload
 // the whole cue and its silent tail before enabling the speaker.
 esp_err_t play_cue(Cue cue) {
-  if (opened || listening)
+  std::lock_guard<std::mutex> guard(speaker_lock);
+  if (opened || listening || alarm_only)
     return ESP_ERR_INVALID_STATE;
   static_assert(DESCRIPTORS == 6);
   const unsigned hz = cue == Cue::Listening ? 1500 : cue == Cue::Wake ? 1000 : 500;
@@ -177,6 +182,11 @@ esp_err_t play_cue(Cue cue) {
 }
 
 esp_err_t audio_open(void *) {
+  std::lock_guard<std::mutex> guard(speaker_lock);
+  if (alarm_only) {
+    i2s_channel_disable(tx);
+    alarm_only = false;
+  }
   if (opened)
     return ESP_ERR_INVALID_STATE;
   previous = 0;
@@ -199,6 +209,7 @@ esp_err_t audio_open(void *) {
 }
 
 void audio_close(void *) {
+  std::lock_guard<std::mutex> guard(speaker_lock);
   if (!opened)
     return;
   opened = false;
@@ -214,6 +225,11 @@ esp_err_t audio_read(void *, int16_t *pcm, size_t samples) {
   auto result = i2s_channel_read(rx, words, sizeof(words), &read, 250);
   if (result != ESP_OK || read != sizeof(words))
     return result == ESP_OK ? ESP_FAIL : result;
+  if (alarms::ringing()) {
+    std::fill_n(pcm, samples, 0);
+    previous = 0;
+    return ESP_OK;
+  }
   resample(words, pcm, previous);
   // Use the native 20 ms frame before 24 kHz encoding. Some providers
   // deliver transcripts late or omit them entirely.
@@ -228,6 +244,9 @@ esp_err_t audio_read(void *, int16_t *pcm, size_t samples) {
 }
 
 esp_err_t audio_write(void *, const int16_t *pcm, size_t samples) {
+  std::lock_guard<std::mutex> guard(speaker_lock);
+  if (alarms::ringing())
+    return ESP_OK;
   if (!pcm || !samples)
     return ESP_ERR_INVALID_ARG;
   int32_t words[PLAYBACK];
@@ -255,6 +274,37 @@ esp_err_t audio_write(void *, const int16_t *pcm, size_t samples) {
     samples -= count;
   }
   return ESP_OK;
+}
+
+// One 20 ms frame per poll. While idle, only the speaker is powered.
+void alarm_frame(int64_t elapsed_us) {
+  std::lock_guard<std::mutex> guard(speaker_lock);
+  if (!opened && !alarm_only) {
+    if (i2s_channel_enable(tx) != ESP_OK)
+      return;
+    alarm_only = true;
+  }
+  int32_t words[PLAYBACK]{};
+  const unsigned phase = (elapsed_us / 20000) % 50;
+  if (phase < 24 && phase % 8 < 5) {
+    const unsigned hz = phase < 8 ? 880 : phase < 16 ? 1100 : 1320;
+    const auto level = std::max(30u, volume.load());
+    for (size_t i = 0; i < PLAYBACK; ++i) {
+      const size_t n = (phase % 8) * PLAYBACK + i;
+      const float sample = 10000.0f * std::sin(6.2831853f * hz * n / 24000.0f);
+      words[i] = speaker(int16_t(sample * cue_envelope(n, false) / 240), level);
+    }
+  }
+  size_t written = 0;
+  i2s_channel_write(tx, words, sizeof(words), &written, 25);
+}
+
+void alarm_stop() {
+  std::lock_guard<std::mutex> guard(speaker_lock);
+  if (alarm_only) {
+    i2s_channel_disable(tx);
+    alarm_only = false;
+  }
 }
 
 uint32_t audio_starvations(void *) {

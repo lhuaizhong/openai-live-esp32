@@ -13,11 +13,12 @@
 #include <algorithm>
 #include <atomic>
 #include <cstring>
+#include <sys/time.h>
 
 namespace board {
 namespace {
 constexpr const char *TAG = "LiveWifi";
-std::atomic<bool> ready{false}, next{false};
+std::atomic<bool> ready{false}, next{false}, synced{false};
 std::atomic<uint32_t> associated_at{0};
 esp_netif_t *station;
 WifiIPv4 addresses{};
@@ -194,6 +195,7 @@ void wifi_init(const WifiIPv4 &settings, const WifiAccessPoint *ap) {
   ESP_ERROR_CHECK(esp_wifi_start());
   ESP_ERROR_CHECK(esp_wifi_set_ps(WIFI_PS_NONE));
   esp_sntp_config_t sntp = ESP_NETIF_SNTP_DEFAULT_CONFIG("pool.ntp.org");
+  sntp.sync_cb = [](timeval *) { synced = true; };
   ESP_ERROR_CHECK(esp_netif_sntp_init(&sntp));
   TaskHandle_t worker;
   ESP_ERROR_CHECK(xTaskCreatePinnedToCoreWithCaps(
@@ -203,6 +205,18 @@ void wifi_init(const WifiIPv4 &settings, const WifiAccessPoint *ap) {
                       : ESP_ERR_NO_MEM);
 }
 bool wifi_ready() { return ready; }
+bool clock_synced() { return synced; }
+bool seed_clock(int64_t utc) {
+  if (synced)
+    return true;
+  if (utc < 1704067200 || utc >= 4102444800)
+    return false;
+  timeval tv{time_t(utc), 0};
+  if (settimeofday(&tv, nullptr))
+    return false;
+  synced = true;
+  return true;
+}
 void wifi_next() { next = true; }
 void wifi_ip_status() {
   esp_netif_ip_info_t info{};
