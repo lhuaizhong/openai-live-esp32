@@ -7,6 +7,14 @@
 
 int main() {
   using namespace board;
+  // The two pulses must fit in the DMA buffer with a silent gap and tail.
+  assert(cue_envelope(PLAYBACK, true) > 0);
+  assert(cue_envelope(4 * PLAYBACK, true) > 0);
+  for (size_t i = 0; i < PLAYBACK; ++i) {
+    assert(cue_envelope(2 * PLAYBACK + i, true) == 0);
+    assert(cue_envelope(5 * PLAYBACK + i, true) == 0);
+    assert(cue_envelope(5 * PLAYBACK + i, false) == 0);
+  }
   auto *tools = cJSON_Parse(voice_tools);
   assert(cJSON_IsArray(tools) && cJSON_GetArraySize(tools) == 2);
   cJSON_Delete(tools);
@@ -19,11 +27,20 @@ int main() {
     return ok ? int(change.apply(level)) : -1;
   };
   auto volume = [&](const char *args) { return invoke("control_volume", args); };
+  assert(volume(R"({"action":"get"})") == 20);
+  assert(volume(R"({"action":"get","value":60})") == 20);
+  assert(volume(R"({"value":null,"action":"get"})") == 20);
+  assert(volume(R"({"action":"get","extra":0})") == -1);
+  assert(volume(R"({"action":"get","value":0,"value":80})") == -1);
+  assert(level == 20);
   assert(volume(R"({"action":"increase"})") == 30);
   assert(volume(R"({"action":"decrease","value":7})") == 23);
+  assert(volume(R"({"action":"get"})") == 23);
+  assert(level == 23);
   assert(volume(R"({"action":"set","value":95})") == 95);
   assert(volume(R"({"value":10,"action":"increase"})") == 100);
   assert(volume(R"({"action":"set","value":0})") == 0);
+  assert(volume(R"({"action":"get"})") == 0);
   assert(volume(R"({"action":"decrease"})") == 0);
   for (auto invalid : {"{}", "null", R"({"action":"set"})",
                        R"({"action":"set","value":101})",

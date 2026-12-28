@@ -355,8 +355,11 @@ void service_photos() {
     status.photo_busy = status.tool_busy = false;
     if ((current || job.diagnostic) && !job.is_photo) {
       ++status.tool_calls;
-      if (job.result != ESP_OK)
+      if (job.result != ESP_OK) {
         ++status.tool_errors;
+        snprintf(status.last_tool_error, sizeof(status.last_tool_error), "%.64s",
+                 job.name);
+      }
       status.tool_max_us = std::max(status.tool_max_us, job.elapsed_us);
     }
     if ((current || job.diagnostic) && job.is_photo) {
@@ -463,6 +466,8 @@ void publish_usage(const char *type, const cJSON *root) {
 }
 
 void inference_status() {
+  if (config.before_listening && !audio_running)
+    return;
   const bool standby = live_session_in_standby(session);
   portENTER_CRITICAL(&status_lock);
   status.active = true;
@@ -655,7 +660,8 @@ void on_data(char *data, size_t size, void *, uint16_t sid) {
     error("Invalid Live event");
 }
 void on_audio(uint8_t *data, size_t size, void *) {
-  if (!audio_running || !size)
+  // Queue early replies while a board waits to open its audio channels.
+  if ((!audio_running && !config.before_listening) || !size)
     return;
   if (size > PACKET_BYTES) {
     error("Incoming Opus packet too large");
@@ -1367,12 +1373,16 @@ void run_session() {
     if (stop || !activate())
       goto cleanup;
     clear_signaling();
-    // audio_close tolerates a failed acquisition; the board adapter tracks
-    // ownership.
-    audio_claimed = true;
-    if (!open_audio())
+    auto start_audio = [&]() {
+      // audio_close tolerates a failed acquisition.
+      audio_claimed = true;
+      if (!open_audio())
+        return false;
+      mark_startup(LIVE_STARTUP_AUDIO_READY);
+      return true;
+    };
+    if (!config.before_listening && !start_audio())
       goto cleanup;
-    mark_startup(LIVE_STARTUP_AUDIO_READY);
     bool applied_mute = false;
     live_voice::StartupGreeting greeting;
     bool closing = false;
@@ -1421,9 +1431,19 @@ void run_session() {
       last_active_poll = state == LIVE_ACTIVE ? poll_start : 0;
       if (state == LIVE_CLOSED)
         break;
-      if (state != LIVE_ACTIVE && !closing && esp_timer_get_time() > deadline) {
+      if ((state != LIVE_ACTIVE || !audio_claimed) && !closing &&
+          esp_timer_get_time() > deadline) {
         error("Session startup timed out");
         break;
+      }
+      if (!audio_claimed && !stop && !failed && connected &&
+          state == LIVE_ACTIVE) {
+        config.before_listening(config.context);
+        if (stop || failed)
+          continue;
+        if (!start_audio())
+          break;
+        inference_status();
       }
       if (stop && !closing) {
         if (state == LIVE_ACTIVE && live_session_close(session) == LIVE_OK) {
@@ -1440,7 +1460,7 @@ void run_session() {
         break;
       }
       const auto greeting_result =
-          greeting.poll(state, stop.load() || closing || failed.load() ||
+          greeting.poll(state, !audio_claimed || stop.load() || closing || failed.load() ||
                                    live_session_in_standby(session),
                         config.greeting, [](const char *text) {
                           return live_session_commentary(session, text);
@@ -2095,6 +2115,8 @@ void live_esp32_log_diagnostics(void) {
            camera.tool_busy, (unsigned long)camera.tool_calls,
            (unsigned long)camera.tool_errors,
            (unsigned long)camera.tool_max_us);
+  if (camera.last_tool_error[0])
+    ESP_LOGI(TAG, "Last failed tool: %s", camera.last_tool_error);
   ESP_LOGI(
       TAG,
       "resources phase=snapshot heap=%lu internal=%lu largest=%lu tasks=%u",

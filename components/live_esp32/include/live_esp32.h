@@ -94,6 +94,10 @@ typedef struct {
   const char *base_url;
   /* Optional Live output voice. NULL selects marin. */
   const char *voice;
+  /* Optional local cue, once per connected session after session.started.
+   * Runs on the controller before audio_open. Keep it short and do not
+   * acquire the microphone. NULL retains early audio startup. */
+  void (*before_listening)(void *context);
 } live_esp32_config_t;
 typedef enum {
   LIVE_STARTUP_CONTROL,
@@ -144,6 +148,7 @@ typedef struct {
       photo_send_max_us;
   bool tool_busy;
   uint32_t tool_calls, tool_errors, tool_max_us;
+  char last_tool_error[65]; /* Tool name only, never arguments or results. */
   /* Most recent nonempty transcript delta, independent of caption block
    * order. Observe transcript_revision for changes; transcript_has_text is
    * false after a transcript reset. */

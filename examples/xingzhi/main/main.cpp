@@ -84,14 +84,19 @@ esp_err_t execute_tool(void *, const char *name, const char *args, char *result,
   const bool valid = end ? cJSON_IsObject(obj) && !obj->child
                          : board::parse_volume(name, obj, change);
   cJSON_Delete(obj);
-  if (!valid)
+  if (!valid) {
+    if (!strcmp(name, "control_volume"))
+      snprintf(result, capacity, "Invalid volume arguments. To read the current "
+                              "volume use {\"action\":\"get\"}.");
     return ESP_ERR_INVALID_ARG;
+  }
   if (cancelled(ctx))
     return ESP_ERR_INVALID_STATE;
   if (!end) {
     const unsigned level = board::change_volume(change);
     snprintf(result, capacity, "{\"volume_percent\":%u}", level);
-    ESP_LOGI(TAG, "Speaker volume %u%%", level);
+    ESP_LOGI(TAG, "Speaker volume %s %u%%", change.read_only ? "read" : "set",
+             level);
     return ESP_OK;
   }
   snprintf(result, capacity, "Session ending. Do not reply.");
@@ -168,6 +173,10 @@ void command(const char *line) {
       result = board::play_cue(board::Cue::Wake);
       if (result == ESP_OK) {
         vTaskDelay(pdMS_TO_TICKS(250));
+        result = board::play_cue(board::Cue::Listening);
+      }
+      if (result == ESP_OK) {
+        vTaskDelay(pdMS_TO_TICKS(250));
         result = board::play_cue(board::Cue::Standby);
       }
       ESP_LOGI(TAG, "Tone test: %s", esp_err_to_name(result));
@@ -222,6 +231,13 @@ void command(const char *line) {
                block.speaker == LIVE_SPEAKER_USER ? "User" : "Assistant",
                block.text);
     }
+  } else if (!strcmp(line, "live volume")) {
+    char value[48]{};
+    result = execute_tool(nullptr, "control_volume", R"({"action":"get"})",
+                          value, sizeof(value), [](void *) { return false; },
+                          nullptr);
+    if (result == ESP_OK)
+      ESP_LOGI(TAG, "%s", value);
   } else if (!strncmp(line, "live volume ", 12)) {
     const char *digits = line + 12;
     if (!*digits || strspn(digits, "0123456789") != strlen(digits) ||
@@ -334,6 +350,7 @@ extern "C" void app_main() {
   constexpr char rule[] =
       "\n用户明确要求退出当前对话或告别时，委托调用 end_conversation，"
       "设备会播放提示音，不要口头告别。不要因引用、询问、翻译或否定而结束。"
+      "用户询问当前本机音量时，调用 control_volume 的 get 操作读取实时值，按百分比回答。"
       "用户明确要求调节本机音量时，委托调用 control_volume，每次只执行一次。未指定增减幅度时用10个百分点。"
       "根据工具返回的实际音量简短确认，未成功时不要声称已调节。";
   prompt = config.instructions ? config.instructions : "";
@@ -344,6 +361,9 @@ extern "C" void app_main() {
     config.instructions = prompt.c_str();
   }
   config.audio_open = board::audio_open;
+  config.before_listening = [](void *) {
+    ESP_ERROR_CHECK_WITHOUT_ABORT(board::play_cue(board::Cue::Listening));
+  };
   config.audio_close = board::audio_close;
   config.read = board::audio_read;
   config.write = board::audio_write;

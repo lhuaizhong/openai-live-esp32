@@ -6,6 +6,15 @@
 namespace board {
 constexpr size_t CAPTURE = 320, PLAYBACK = 480;
 
+// Each playback frame is 20 ms. Leave the last frame silent before RX starts.
+inline size_t cue_envelope(size_t sample, bool double_tone) {
+  constexpr size_t ramp = 240; // 10 ms
+  const size_t duration = double_tone ? 2 * PLAYBACK : 5 * PLAYBACK;
+  if (double_tone && sample >= 3 * PLAYBACK)
+    sample -= 3 * PLAYBACK;
+  return sample < duration ? std::min({sample, duration - sample, ramp}) : 0;
+}
+
 // Convert left-aligned I2S words with four gain bits and saturate before
 // interpolation. Carry the last sample across 20 ms boundaries.
 inline int16_t microphone(int32_t word) {

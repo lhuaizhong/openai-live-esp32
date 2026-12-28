@@ -148,23 +148,21 @@ bool wake_poll() {
   return wake->detect(detector, pcm) > 0;
 }
 
-// Called only while the SDK is idle and WakeNet has released RX. Preload
-// the complete cue so no mic or playback task runs during the transition.
+// WakeNet has released RX and the SDK audio tasks are stopped. Preload
+// the whole cue and its silent tail before enabling the speaker.
 esp_err_t play_cue(Cue cue) {
   if (opened || listening)
     return ESP_ERR_INVALID_STATE;
-  constexpr size_t duration = 2400; // 100 ms at 24 kHz
-  constexpr size_t ramp = 240;      // 10 ms attack and release
-  static_assert(DESCRIPTORS * PLAYBACK >= duration);
-  const unsigned hz = cue == Cue::Wake ? 1000 : 500;
+  static_assert(DESCRIPTORS == 6);
+  const unsigned hz = cue == Cue::Listening ? 1500 : cue == Cue::Wake ? 1000 : 500;
   const unsigned level = volume.load();
   int32_t words[PLAYBACK];
   for (size_t frame = 0; frame < DESCRIPTORS; ++frame) {
     for (size_t i = 0; i < PLAYBACK; ++i) {
       const size_t n = frame * PLAYBACK + i;
-      const size_t gain = n < duration ? std::min({n, duration - n, ramp}) : 0;
+      const size_t gain = cue_envelope(n, cue == Cue::Listening);
       const float phase = 6.2831853f * hz * n / 24000.0f;
-      words[i] = speaker(int16_t(9000.0f * std::sin(phase) * gain / ramp), level);
+      words[i] = speaker(int16_t(9000.0f * std::sin(phase) * gain / 240), level);
     }
     size_t loaded = 0;
     auto result = i2s_channel_preload_data(tx, words, sizeof(words), &loaded);

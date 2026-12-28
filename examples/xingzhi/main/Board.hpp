@@ -9,7 +9,7 @@ void wake_pause();
 bool wake_poll();
 bool wake_listening();
 bool take_audio_activity(bool muted, bool &speaking);
-enum class Cue { Wake, Standby };
+enum class Cue { Wake, Listening, Standby };
 esp_err_t play_cue(Cue cue);
 esp_err_t audio_open(void *);
 void audio_close(void *);
