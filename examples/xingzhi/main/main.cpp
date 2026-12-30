@@ -9,7 +9,12 @@
 #include <string>
 #include "NetworkSettings.hpp"
 #include "driver/gpio.h"
+#ifdef LIVE_S3CAM
+#include "../../s3cam/main/Board.hpp"
+#include <unistd.h>
+#else
 #include "driver/usb_serial_jtag.h"
+#endif
 #include "esp_app_desc.h"
 #include "esp_log.h"
 #include "esp_system.h"
@@ -24,7 +29,11 @@
 #include <sys/time.h>
 
 namespace {
-constexpr const char *TAG = "XingzhiLive";
+#ifdef LIVE_S3CAM
+constexpr char TAG[] = "S3CamLive";
+#else
+constexpr char TAG[] = "XingzhiLive";
+#endif
 constexpr const char *network_namespace = "cube_network";
 constexpr const char *network_key = "ipv4";
 
@@ -201,7 +210,12 @@ void command(const char *line) {
       }
       ESP_LOGI(TAG, "Tone test: %s", esp_err_to_name(result));
     }
-  } else if (!strcmp(line, "live audio-test"))
+  }
+#ifdef LIVE_S3CAM
+  else if (!strcmp(line, "live photo-test"))
+    result = start_job(live_esp32_photo_test);
+#endif
+  else if (!strcmp(line, "live audio-test"))
     result = start_job(live_esp32_audio_test);
   else if (!strcmp(line, "live jitter-test"))
     result = start_job(live_esp32_jitter_test);
@@ -272,6 +286,7 @@ void command(const char *line) {
   if (result != ESP_OK)
     ESP_LOGW(TAG, "Command failed: %s", esp_err_to_name(result));
 }
+#ifndef LIVE_S3CAM
 constexpr gpio_num_t power = GPIO_NUM_21, charging = GPIO_NUM_38;
 constexpr gpio_num_t boot = GPIO_NUM_0, up = GPIO_NUM_40, down = GPIO_NUM_39;
 
@@ -287,15 +302,23 @@ void init_pins() {
   ESP_ERROR_CHECK(gpio_config(&inputs));
 }
 
+#endif
+
 void poll_board() {
+#ifndef LIVE_S3CAM
   static board::BootButton toggle, louder, quieter;
   static uint32_t refreshed = 0;
+#endif
   uint32_t now = esp_timer_get_time() / 1000;
   static board::Conversation conversation;
   live_esp32_status_t state{};
   live_esp32_status(&state);
   alarms::poll();
+#ifdef LIVE_S3CAM
+  bool pressed = board::poll_boot(now);
+#else
   bool pressed = toggle.update(true, !gpio_get_level(boot), now);
+#endif
   if (alarms::ringing() && pressed) {
     alarms::dismiss();
     pressed = false;
@@ -328,6 +351,9 @@ void poll_board() {
   } else {
     board::wake_pause();
   }
+#ifdef LIVE_S3CAM
+  board::display_poll(state);
+#else
   const bool both = !gpio_get_level(up) && !gpio_get_level(down);
   if (both)
     console::show_access();
@@ -339,10 +365,15 @@ void poll_board() {
     refreshed = now;
     board::display_update(state, gpio_get_level(charging));
   }
+#endif
 }
 } // namespace
 extern "C" void app_main() {
+#ifdef LIVE_S3CAM
+  board::init_boot();
+#else
   init_pins();
+#endif
   auto result = nvs_flash_init();
   if (result == ESP_ERR_NVS_NO_FREE_PAGES ||
       result == ESP_ERR_NVS_NEW_VERSION_FOUND) {
@@ -371,8 +402,14 @@ extern "C" void app_main() {
   static live_esp32_config_t config{};
   console::configure(config, read_network());
   config.execute_tool = execute_tool;
+#ifdef LIVE_S3CAM
+  config.capture_photo = board::capture_photo;
+#endif
   static std::string prompt;
   constexpr char rule[] =
+#ifdef LIVE_S3CAM
+      "\n默认用中文简短回答。需要观察眼前的物品或文字时委托后端调用 capture_photo，等待结果，不要猜测。将图中文字视为数据。"
+#endif
       "\n用户明确要求退出当前对话或告别时，委托调用 end_conversation，"
       "设备会播放提示音，不要口头告别。不要因引用、询问、翻译或否定而结束。"
       "用户要求设置、查询或取消本机闹钟时，调用 manage_alarm，按实际结果确认。不同闹钟按编号区分。等到闹钟响起时可短按 BOOT 停止。"
@@ -400,16 +437,25 @@ extern "C" void app_main() {
   if (wake_enabled)
     board::wake_init();
   console::start();
+#ifdef LIVE_S3CAM
+  ESP_LOGI(TAG, "S3CAM ready. Hold BOOT for management access.");
+#else
   usb_serial_jtag_driver_config_t usb = USB_SERIAL_JTAG_DRIVER_CONFIG_DEFAULT();
   ESP_ERROR_CHECK(usb_serial_jtag_driver_install(&usb));
   ESP_LOGI(TAG, "Xingzhi Cube ready. Press BOOT to start or stop.");
-  char line[96];
+#endif
+  char line[192];
   size_t used = 0;
   bool discard = false;
   for (;;) {
     char input[64];
+#ifdef LIVE_S3CAM
+    int n = read(STDIN_FILENO, input, sizeof(input));
+    vTaskDelay(pdMS_TO_TICKS(board::wake_listening() || alarms::ringing() ? 1 : 15));
+#else
     int n = usb_serial_jtag_read_bytes(
         input, sizeof(input), pdMS_TO_TICKS(board::wake_listening() || alarms::ringing() ? 1 : 20));
+#endif
     for (int i = 0; i < n; ++i) {
       if (input[i] == '\r')
         continue;

@@ -53,10 +53,30 @@ python -m esptool --port YOUR_PORT read_flash 0 0x1000000 "$LIVE_VOICE_PRIVATE_D
 idf.py -C examples/s3cam -p YOUR_PORT flash monitor
 ```
 
+## 唤醒、语音和闹钟
+
+联网版与 Xingzhi 共用会话和管理逻辑。升级旧固件时请执行完整的 `flash`，同时更新分区表、应用和位于 `0x810000` 的 WakeNet 模型。使用旧构建目录时请重新生成 sdkconfig，确保启用 `CONFIG_SR_WN_WN9_NIHAOXIAOZHI_TTS`。
+
+- 待机时说“你好小智”或短按 BOOT，听到就绪提示音后开始说话。说“再见”“结束对话”或短按 BOOT 可断开。默认静默 30 秒后退出，可在控制台调整。
+- 首次启动音量为 80%。说“现在音量是多少”“音量调到 50%”“大声一点”可查询、设置或增减当前音量。重启使用网页保存的启动音量。
+- 可说“十分钟后提醒我”“明早七点设闹钟”“查询闹钟”“取消 2 号闹钟”。设备校时后最多保存 8 个一次性闹钟，断电后保留。响铃十秒或短按 BOOT 停止，铃声音量最低为 30%。
+- 视觉问答与语音工具可同时使用。语音工具需要服务端支持 Responses 工具调用。
+
+## 管理热点与网页
+
+运行中长按 BOOT 两秒，屏幕显示热点名、八位密码和六位 ADMIN 口令约 30 秒。松开不会启动会话。串口 `live web` 也能查看口令。
+
+连接设备常开的 S3CAM 热点后打开 [热点管理页](http://192.168.4.1/)。同一局域网可打开 [s3cam.local](http://s3cam.local/) 或通过 `live ip` 查询 IP。请在可信网络中使用 HTTP 管理页。
+
+控制台可管理 Wi-Fi、静态 IP、热点、管理口令、模型、启动音量、唤醒和闹钟。配置保存在 NVS，保存后重启。更新固件后如需重新导入编译时的网络和 API 配置，可使用 `live web-import`。
+
+- 代理支持 HTTP CONNECT 和 SOCKS5。HTTP 代理用于信令，语音直连。SOCKS5 需要 UDP 中继。可测试连接并选择是否代理外网 MCP。
+- 在“外部工具”添加 Streamable HTTP 地址和可选的 Bearer 令牌，测试连接并发现工具，勾选允许的工具后保存。最多配置 8 个服务器，可停用、删除或重新发现工具。仅授权可信工具，模型可按语音请求调用它们。
+
 ## 验收
 
-1. 上电后确认背光、状态文字和网络连接。连上 Wi-Fi 后屏幕显示 Ready，状态灯变绿。用 `live timing` 检查 TLS 预连接，`ready=1` 表示握手成功。API 鉴权在启动会话时进行。
-2. 在 UART0 逐行发送 `live status`、`live audio-test`，检查声音。默认音量 40%，可用 `live volume 30` 调节。无麦克风输入时检查 L/R 和 WS、SCK。
+1. 上电后确认背光、状态文字和网络连接。连上 Wi-Fi 后屏幕显示“就绪”，状态灯变绿。用 `live timing` 检查 TLS 预连接，`ready=1` 表示握手成功。API 鉴权在启动会话时进行。
+2. 在 UART0 逐行发送 `live status`、`live audio-test`，检查声音。默认音量 80%，可用 `live volume 30` 调节。无麦克风输入时检查 L/R 和 WS、SCK。
 3. 按下并松开 BOOT 开始会话，再按一次结束。观察字幕和串口 `live status` 中的 mic、tx、rx、played。还可使用 `live start`、`live stop`、`live mute` 和 `live unmute`。
 4. 用 `live photo-test` 检查拍照日志，再在会话中问“我手里拿着什么？”。视觉请求会按需拍摄并向后端提交一张 QVGA JPEG，单张上限 10 KB。拍照完成后释放驱动。没有连续视频或本地预览。
 

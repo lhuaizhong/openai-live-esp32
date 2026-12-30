@@ -12,6 +12,8 @@ uint32_t audio_starvations(void *);
 void audio_volume(unsigned percent);
 esp_err_t capture_photo(void *, uint8_t *, size_t, size_t *);
 void display_init();
+void init_boot();
+bool poll_boot(uint32_t now);
 #ifdef S3CAM_OFFLINE
 void display_test(const char *audio, const char *camera);
 void display_preview(uint16_t *image);

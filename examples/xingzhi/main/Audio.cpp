@@ -1,4 +1,8 @@
+#ifdef LIVE_S3CAM
+#include "../../s3cam/main/AudioFormat.hpp"
+#else
 #include "AudioFormat.hpp"
+#endif
 #include "Board.hpp"
 #include "VoiceTools.hpp"
 #include "driver/gpio.h"
@@ -32,7 +36,12 @@ std::atomic<bool> speech{false}, reply{false};
 size_t chunk = 0;
 constexpr size_t max_chunk = 1024;
 int16_t previous = 0;
+#ifdef LIVE_S3CAM
+MicFilter filter;
+std::atomic<unsigned> volume{80};
+#else
 std::atomic<unsigned> volume{20};
+#endif
 uint32_t starvations = 0;
 portMUX_TYPE counter_lock = portMUX_INITIALIZER_UNLOCKED;
 bool IRAM_ATTR tx_empty(i2s_chan_handle_t, i2s_event_data_t *, void *) {
@@ -67,6 +76,23 @@ void audio_init() {
   format.clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(24000);
   format.slot_cfg = I2S_STD_PHILIP_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_32BIT,
                                                        I2S_SLOT_MODE_MONO);
+#ifdef LIVE_S3CAM
+  format.slot_cfg.slot_mask = I2S_STD_SLOT_BOTH;
+  format.gpio_cfg.mclk = I2S_GPIO_UNUSED;
+  format.gpio_cfg.bclk = GPIO_NUM_40;
+  format.gpio_cfg.ws = GPIO_NUM_41;
+  format.gpio_cfg.dout = GPIO_NUM_39;
+  format.gpio_cfg.din = I2S_GPIO_UNUSED;
+  ESP_ERROR_CHECK(i2s_channel_init_std_mode(tx, &format));
+  format.clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(16000);
+  format.slot_cfg.slot_mask = I2S_STD_SLOT_LEFT;
+  format.gpio_cfg.bclk = GPIO_NUM_2;
+  format.gpio_cfg.ws = GPIO_NUM_1;
+  format.gpio_cfg.dout = I2S_GPIO_UNUSED;
+  format.gpio_cfg.din = GPIO_NUM_42;
+  ESP_ERROR_CHECK(i2s_channel_init_std_mode(rx, &format));
+  ESP_ERROR_CHECK(gpio_set_pull_mode(GPIO_NUM_42, GPIO_PULLDOWN_ONLY));
+#else
   format.slot_cfg.slot_mask = I2S_STD_SLOT_LEFT;
   format.gpio_cfg.mclk = I2S_GPIO_UNUSED;
   format.gpio_cfg.bclk = GPIO_NUM_15;
@@ -80,6 +106,7 @@ void audio_init() {
   format.gpio_cfg.dout = I2S_GPIO_UNUSED;
   format.gpio_cfg.din = GPIO_NUM_6;
   ESP_ERROR_CHECK(i2s_channel_init_std_mode(rx, &format));
+#endif
   i2s_event_callbacks_t callbacks{};
   callbacks.on_send_q_ovf = tx_empty;
   ESP_ERROR_CHECK(i2s_channel_register_event_callback(tx, &callbacks, nullptr));
@@ -135,6 +162,9 @@ bool wake_poll() {
   if (!listening) {
     if (i2s_channel_enable(rx) != ESP_OK)
       return false;
+#ifdef LIVE_S3CAM
+    filter = {};
+#endif
     listening = true;
     ESP_LOGI("WakeNet", "Listening locally");
   }
@@ -148,7 +178,11 @@ bool wake_poll() {
     return false;
   }
   for (size_t i = 0; i < chunk; ++i)
+#ifdef LIVE_S3CAM
+    pcm[i] = microphone(filter.process(words[i]));
+#else
     pcm[i] = microphone(words[i]);
+#endif
   return wake->detect(detector, pcm) > 0;
 }
 
@@ -190,6 +224,9 @@ esp_err_t audio_open(void *) {
   if (opened)
     return ESP_ERR_INVALID_STATE;
   previous = 0;
+#ifdef LIVE_S3CAM
+  filter = {};
+#endif
   // Replace all DMA buffers before enabling playback after a stop.
   static const int32_t silence[PLAYBACK]{};
   for (size_t i = 0; i < DESCRIPTORS; ++i) {
@@ -230,6 +267,10 @@ esp_err_t audio_read(void *, int16_t *pcm, size_t samples) {
     previous = 0;
     return ESP_OK;
   }
+#ifdef LIVE_S3CAM
+  for (auto &word : words)
+    word = filter.process(word);
+#endif
   resample(words, pcm, previous);
   // Use the native 20 ms frame before 24 kHz encoding. Some providers
   // deliver transcripts late or omit them entirely.

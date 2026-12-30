@@ -26,7 +26,15 @@ extern const char page[] asm("_binary_console_html_start");
 namespace console {
 namespace {
 constexpr size_t limit = 8192;
-constexpr char TAG[] = "CubeWeb";
+#ifdef LIVE_S3CAM
+constexpr char TAG[] = "S3CamWeb", prefix[] = "S3CAM", hostname[] = "s3cam",
+               service[] = "S3CAM";
+constexpr int default_volume = 80;
+#else
+constexpr char TAG[] = "CubeWeb", prefix[] = "XIAOZHI", hostname[] = "xiaozhi",
+               service[] = "Xingzhi Cube";
+constexpr int default_volume = 20;
+#endif
 using Json = std::unique_ptr<cJSON, decltype(&cJSON_Delete)>;
 cJSON *settings;
 board::WifiIPv4 addresses{};
@@ -90,7 +98,7 @@ cJSON *defaults(board::WifiIPv4 previous) {
   uint8_t mac[6];
   ESP_ERROR_CHECK(esp_read_mac(mac, ESP_MAC_WIFI_STA));
   char name[20];
-  snprintf(name, sizeof(name), "XIAOZHI%02X%02X%02X", mac[3], mac[4], mac[5]);
+  snprintf(name, sizeof(name), "%s%02X%02X%02X", prefix, mac[3], mac[4], mac[5]);
   cJSON_AddStringToObject(obj, "ap", name);
   generate_access(obj);
   cJSON_AddStringToObject(obj, "base", LIVE_BASE_URL);
@@ -108,7 +116,7 @@ cJSON *defaults(board::WifiIPv4 previous) {
   cJSON_AddBoolToObject(obj, "wake", true);
   cJSON_AddBoolToObject(obj, "instant", false);
   cJSON_AddBoolToObject(obj, "preconnect", true);
-  cJSON_AddNumberToObject(obj, "volume", 20);
+  cJSON_AddNumberToObject(obj, "volume", default_volume);
   cJSON_AddNumberToObject(obj, "buffer", 120);
   cJSON_AddNumberToObject(obj, "idle", 30);
   cJSON_AddNumberToObject(obj, "zone", 480);
@@ -577,9 +585,9 @@ void start() {
   board::wifi_init(addresses, &ap);
   live_esp32_preconnect(!proxy::enabled() && flag(settings, "preconnect"));
   if (mdns_init() == ESP_OK) {
-    ESP_ERROR_CHECK_WITHOUT_ABORT(mdns_hostname_set("xiaozhi"));
+    ESP_ERROR_CHECK_WITHOUT_ABORT(mdns_hostname_set(hostname));
     ESP_ERROR_CHECK_WITHOUT_ABORT(
-        mdns_service_add("Xingzhi Cube", "_http", "_tcp", 80, nullptr, 0));
+        mdns_service_add(service, "_http", "_tcp", 80, nullptr, 0));
   }
   httpd_config_t server = HTTPD_DEFAULT_CONFIG();
   server.stack_size = 20480;
@@ -598,6 +606,6 @@ void start() {
     route.handler = handler;
     ESP_ERROR_CHECK(httpd_register_uri_handler(handle, &route));
   }
-  ESP_LOGI(TAG, "Web console http://xiaozhi.local/ AP=%s", setting("ap"));
+  ESP_LOGI(TAG, "Web console http://%s.local/ AP=%s", hostname, setting("ap"));
 }
 } // namespace console

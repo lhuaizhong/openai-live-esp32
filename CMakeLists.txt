@@ -113,7 +113,7 @@ endif()
 add_executable(xingzhi_mcp_tests tests/test_xingzhi_mcp.cpp)
 target_link_libraries(xingzhi_mcp_tests PRIVATE cjson)
 target_compile_features(xingzhi_mcp_tests PRIVATE cxx_std_17)
-target_include_directories(xingzhi_mcp_tests PRIVATE examples/xingzhi/main)
+target_include_directories(xingzhi_mcp_tests PRIVATE examples/xingzhi/main components/live_esp32 components/live/include)
 target_compile_options(xingzhi_mcp_tests PRIVATE -Wall -Wextra -Werror -Wpedantic -UNDEBUG)
 add_test(NAME xingzhi_mcp COMMAND xingzhi_mcp_tests)
 

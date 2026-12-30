@@ -11,6 +11,11 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include <cstring>
+#include <cstdio>
+#ifndef S3CAM_OFFLINE
+#include "Alarm.hpp"
+#include "Console.hpp"
+#endif
 
 namespace board {
 namespace {
@@ -182,15 +187,30 @@ void display_poll(const live_esp32_status_t &state) {
 #else
     bool online = wifi_ready();
     update_led(state, online);
-    update(status, state.photo_busy ? "Camera" : !online ? "Wi-Fi..."
-                   : state.muted ? "Muted" : state.active ? "Live"
-                   : state.busy ? "Connecting" : "Ready");
-    update(action, state.active || state.busy ? "BOOT   Stop"
-                   : online ? "BOOT   Start" : "S3CAM");
+    const bool alarm = alarms::ringing();
+    const bool access = console::access_visible() && !alarm;
+    char heading[64];
+    const char *mode = alarm ? "闹钟" : access ? "设备管理"
+                       : state.photo_busy ? "拍照中" : !online ? "等待联网"
+                       : state.muted ? "已静音" : state.active ? "对话中"
+                       : state.busy ? "连接中" : "就绪";
+    snprintf(heading, sizeof(heading), "%s  %u%%", mode, audio_volume());
+    update(status, heading);
+    update(action, alarm ? "BOOT 停止响铃" : access ? "s3cam.local"
+                   : state.active || state.busy ? "BOOT 结束"
+                   : "长按 BOOT 管理");
     static live_transcript_t transcript;
     live_esp32_transcripts(&transcript);
     const char *text = state.status;
-    if (state.active) {
+    char details[160];
+    if (alarm)
+      text = "闹钟时间到了";
+    else if (access) {
+      snprintf(details, sizeof(details), "%s\n密码 %s\nADMIN %s\n192.168.4.1",
+               console::setting("ap"), console::setting("apKey"),
+               console::setting("admin"));
+      text = details;
+    } else if (state.active) {
       for (unsigned i = transcript.count; i > 0; --i) {
         auto &block = transcript.blocks[i - 1];
         if (block.speaker == transcript.last_speaker) {
@@ -199,6 +219,8 @@ void display_poll(const live_esp32_status_t &state) {
         }
       }
     }
+    if (!alarm && !access && !state.busy && !state.active && wake_listening())
+      text = "说“你好小智”\n或短按 BOOT";
     update(caption, text);
 #endif
   }

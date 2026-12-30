@@ -1,4 +1,5 @@
 #include "Mcp.hpp"
+#include "client_tools.hpp"
 #include <cassert>
 
 int main() {
@@ -13,6 +14,12 @@ int main() {
   assert(cJSON_GetArraySize(list.get()) == 4);
   assert(!strcmp(mcp::str(cJSON_GetArrayItem(list.get(), 3), "name"), "call_mcp_tool"));
   assert(wire.find("light.on") == std::string::npos);
+  // S3CAM registers the photo tool alongside the shared controls and MCP.
+  std::string combined;
+  assert(live_tools::configure(wire.c_str(), true, combined));
+  auto combined_list = mcp::own(cJSON_Parse(combined.c_str()));
+  assert(cJSON_GetArraySize(combined_list.get()) == 5);
+  assert(!strcmp(mcp::str(combined_list->child, "name"), "capture_photo"));
   auto server = config->child;
   auto tools = mcp::get(server, "tools");
   auto original = wire;
