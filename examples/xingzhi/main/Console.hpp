@@ -8,6 +8,7 @@ void start();
 const cJSON *servers();
 bool wake_enabled();
 unsigned idle_seconds();
+unsigned memory_bytes();
 esp_err_t save_ip(board::WifiIPv4 addresses);
 esp_err_t import_defaults();
 void show_access();

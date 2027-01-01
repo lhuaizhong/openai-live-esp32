@@ -1,4 +1,7 @@
 #include "Console.hpp"
+#ifndef LIVE_S3CAM
+#include "Memory.hpp"
+#endif
 #include "Alarm.hpp"
 #include "Mcp.hpp"
 #include "Proxy.hpp"
@@ -119,6 +122,9 @@ cJSON *defaults(board::WifiIPv4 previous) {
   cJSON_AddNumberToObject(obj, "volume", default_volume);
   cJSON_AddNumberToObject(obj, "buffer", 120);
   cJSON_AddNumberToObject(obj, "idle", 30);
+#ifndef LIVE_S3CAM
+  cJSON_AddNumberToObject(obj, "memory", 1024);
+#endif
   cJSON_AddNumberToObject(obj, "zone", 480);
   return obj;
 }
@@ -210,6 +216,15 @@ const char *validate(cJSON *obj, board::WifiIPv4 &ip) {
       strlen(str(obj, "instructions")) > 4096 ||
       strlen(str(obj, "backend")) > 4096)
     return "提示词、开场白或服务层级过长";
+#ifndef LIVE_S3CAM
+  if (field(obj, "memory")) {
+    if (!number(obj, "memory", 0, 2048))
+      return "记忆容量应为 0 至 2048 字节";
+    int bytes = field(obj, "memory")->valueint;
+    if (bytes && (bytes < 128 || strlen(str(obj, "instructions")) + bytes > 2944))
+      return "记忆至少 128 字节，和语音提示词合计最多 2944 字节，设为 0 可关闭";
+  }
+#endif
   if (!number(obj, "zone", -720, 840))
     return "请检查时区偏移";
   if (!number(obj, "volume", 0, 100) || !number(obj, "buffer", 20, 300) ||
@@ -286,6 +301,9 @@ void system_info(cJSON *out) {
   cJSON_AddBoolToObject(out, "tls", state.preconnect_ready);
   cJSON_AddStringToObject(out, "status", state.status);
   cJSON_AddNumberToObject(out, "volume", board::audio_volume());
+#ifndef LIVE_S3CAM
+  cJSON_AddStringToObject(out, "memoryStatus", memory::status());
+#endif
   alarms::status(out);
 }
 
@@ -326,6 +344,40 @@ esp_err_t save(httpd_req_t *r) {
   if (strcmp(str(root, "revision"), revision))
     return reply(r, "409 Conflict", "设备已重启，请刷新页面");
   cJSON_DeleteItemFromObjectCaseSensitive(root, "revision");
+#ifndef LIVE_S3CAM
+  if (!strcmp(r->uri, "/memory")) {
+    memory::Edit edit;
+    if (!strcmp(str(root, "action"), "save")) {
+      if (!cJSON_IsString(field(root, "text")) ||
+          !number(root, "version", 1, INT32_MAX))
+        return reply(r, "400 Bad Request", "缺少记忆内容或版本");
+      edit.text = str(root, "text");
+      edit.version = field(root, "version")->valueint;
+    } else if (strcmp(str(root, "action"), "read")) {
+      return reply(r, "400 Bad Request", "无效的记忆操作");
+    }
+    switch (memory::edit(edit)) {
+    case memory::Result::Unavailable:
+      return reply(r, "409 Conflict", "记忆不可用，请检查概览和容量设置");
+    case memory::Result::Busy:
+      return reply(r, "409 Conflict", "请等待对话和总结结束再保存");
+    case memory::Result::Conflict:
+      return reply(r, "409 Conflict", "设备上的记忆已更新，请复制草稿后重新读取");
+    case memory::Result::TooLong:
+      return reply(r, "400 Bad Request", "内容超出当前记忆容量");
+    case memory::Result::Failed:
+      return reply(r, "500 Internal Server Error", "记忆文件写入失败");
+    case memory::Result::Ok:
+      break;
+    }
+    Json out(cJSON_CreateObject(), cJSON_Delete);
+    if (!out || !cJSON_AddStringToObject(out.get(), "text", edit.content.c_str()) ||
+        !cJSON_AddNumberToObject(out.get(), "version", edit.version) ||
+        !cJSON_AddNumberToObject(out.get(), "capacity", edit.capacity))
+      return reply(r, "500 Internal Server Error", "内存不足");
+    return json_reply(r, out.get());
+  }
+#endif
   if (!strcmp(r->uri, "/alarm")) {
     char result[512]{};
     const bool ok = alarms::execute(root, result, sizeof(result));
@@ -532,6 +584,13 @@ void configure(live_esp32_config_t &cfg, board::WifiIPv4 previous) {
   const bool migrate = settings && strlen(setting("admin")) >= 12;
   if (migrate)
     generate_access(settings);
+#ifndef LIVE_S3CAM
+  if (settings && !field(settings, "memory")) {
+    size_t used = strlen(setting("instructions"));
+    cJSON_AddNumberToObject(settings, "memory",
+                            used <= 1920 ? 1024 : used <= 2816 ? 2944 - used : 0);
+  }
+#endif
   if (settings && !field(settings, "zone"))
     cJSON_AddNumberToObject(settings, "zone", 480);
   if (settings && !field(settings, "voice"))
@@ -576,6 +635,10 @@ void configure(live_esp32_config_t &cfg, board::WifiIPv4 previous) {
 }
 
 bool wake_enabled() { return flag(settings, "wake"); }
+unsigned memory_bytes() {
+  auto value = field(settings, "memory");
+  return value ? value->valueint : 0;
+}
 unsigned idle_seconds() { return field(settings, "idle")->valueint; }
 
 void start() {
@@ -599,10 +662,15 @@ void start() {
     ESP_LOGE(TAG, "HTTP server unavailable");
     return;
   }
-  for (auto path : {"/", "/status", "/config", "/save", "/mcp", "/proxy", "/alarm"}) {
+  for (auto path : {"/", "/status", "/config", "/save", "/mcp", "/proxy", "/alarm",
+#ifndef LIVE_S3CAM
+                    "/memory",
+#endif
+                   }) {
     httpd_uri_t route{};
     route.uri = path;
-    route.method = (!strcmp(path, "/save") || !strcmp(path, "/mcp") || !strcmp(path, "/proxy") || !strcmp(path, "/alarm")) ? HTTP_POST : HTTP_GET;
+    route.method = (!strcmp(path, "/") || !strcmp(path, "/status") ||
+                    !strcmp(path, "/config")) ? HTTP_GET : HTTP_POST;
     route.handler = handler;
     ESP_ERROR_CHECK(httpd_register_uri_handler(handle, &route));
   }

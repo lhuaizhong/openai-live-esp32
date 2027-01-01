@@ -1,5 +1,8 @@
 #include "Board.hpp"
 #include "Alarm.hpp"
+#ifndef LIVE_S3CAM
+#include "Memory.hpp"
+#endif
 #include "BootButton.hpp"
 #include "Console.hpp"
 #include "Conversation.hpp"
@@ -174,6 +177,12 @@ void command(const char *line) {
     result = execute_tool(nullptr, "manage_alarm", line + 11, value,
                           sizeof(value), [](void *) { return false; }, nullptr);
     ESP_LOGI(TAG, "%s", value);
+#ifndef LIVE_S3CAM
+  } else if (!strcmp(line, "live memory-clear")) {
+    live_esp32_status_t state{};
+    live_esp32_status(&state);
+    result = state.busy || state.active ? ESP_ERR_INVALID_STATE : memory::clear();
+#endif
   } else if (!strcmp(line, "live start")) {
     live_esp32_status_t state{};
     live_esp32_status(&state);
@@ -314,6 +323,9 @@ void poll_board() {
   live_esp32_status_t state{};
   live_esp32_status(&state);
   alarms::poll();
+#ifndef LIVE_S3CAM
+  memory::poll();
+#endif
 #ifdef LIVE_S3CAM
   bool pressed = board::poll_boot(now);
 #else
@@ -423,6 +435,9 @@ extern "C" void app_main() {
     prompt += rule;
     config.instructions = prompt.c_str();
   }
+#ifndef LIVE_S3CAM
+  memory::init(config, console::memory_bytes());
+#endif
   config.audio_open = board::audio_open;
   config.before_listening = [](void *) {
     ESP_ERROR_CHECK_WITHOUT_ABORT(board::play_cue(board::Cue::Listening));

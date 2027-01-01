@@ -98,6 +98,11 @@ typedef struct {
    * Runs on the controller before audio_open. Keep it short and do not
    * acquire the microphone. NULL retains early audio startup. */
   void (*before_listening)(void *context);
+  /* Optional controller callbacks. Copy deltas before returning, without
+   * blocking. after_session runs after media teardown while still busy,
+   * including failed starts. Bound any I/O before allowing the next start. */
+  void (*on_transcript)(void *context, live_speaker_t speaker, const char *delta);
+  void (*after_session)(void *context);
 } live_esp32_config_t;
 typedef enum {
   LIVE_STARTUP_CONTROL,

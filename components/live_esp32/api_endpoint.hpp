@@ -5,7 +5,7 @@ namespace live_https {
 struct Endpoint {
   std::string host;
   int port = 443;
-  std::string sessions, connections;
+  std::string sessions, connections, responses;
 
   bool parse(const char *base_url) {
     std::string base = base_url ? base_url : "https://api.openai.com/v1";
@@ -50,6 +50,7 @@ struct Endpoint {
       return false;
     host = name;
     port = number;
+    responses = base + "/responses";
     sessions = base + "/live/sessions";
     connections = base + "/live/connections";
     return true;

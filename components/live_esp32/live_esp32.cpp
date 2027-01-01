@@ -601,6 +601,8 @@ void event(void *, const char *type, const char *json, size_t length) {
       const auto speaker = !strcmp(type, "session.input_transcript.delta")
                                ? LIVE_SPEAKER_USER
                                : LIVE_SPEAKER_ASSISTANT;
+      if (config.on_transcript)
+        config.on_transcript(config.context, speaker, delta->valuestring);
       live_transcript_t captions;
       portENTER_CRITICAL(&status_lock);
       captions = transcripts;
@@ -1605,6 +1607,10 @@ cleanup:
   status.active = false;
   status.standby = false;
   status.session_failed = failed.load();
+  portEXIT_CRITICAL(&status_lock);
+  if (config.after_session)
+    config.after_session(config.context);
+  portENTER_CRITICAL(&status_lock);
   status.busy = false;
   status.network_required = false;
   portEXIT_CRITICAL(&status_lock);

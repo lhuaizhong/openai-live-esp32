@@ -73,7 +73,14 @@ dd{margin:3px 0 0;font-weight:550;overflow-wrap:anywhere}label{display:block;fon
 <p>闹钟操作立即生效。设备未校时时，登录会使用浏览器时间。时区修改需保存并重启，已设闹钟按原定时刻响铃。</p>
 <div class="grid" id="clock"></div><button type="button" id="useZone">采用浏览器当前时区偏移</button>
 </article><article><h2>播放与对话</h2><div class="grid" id="audio"></div></article>
-<article><h2>连接与待机</h2><div class="grid" id="connect"></div><p>达到待机秒数没有对话时自动断开会话。待机时仅在本机识别唤醒词，可随时短按 BOOT 开始或结束对话。即时连接需要开启预连接。</p></article></section>
+<article><h2>连接与待机</h2><div class="grid" id="connect"></div><p>达到待机秒数没有对话时自动断开会话。待机时仅在本机识别唤醒词，可随时短按 BOOT 开始或结束对话。即时连接需要开启预连接。</p></article>
+<article id="memoryPanel" hidden>
+<div class="row"><h2>持久记忆</h2><small id="memorySize"></small></div>
+<label>下次对话使用的记忆<textarea id="memoryText" rows="7" disabled spellcheck="false" placeholder="暂无记忆，可在这里添加称呼、偏好或重要事项"></textarea></label>
+<p id="memoryResult" role="status"></p>
+<div class="row"><button type="button" id="memoryRead">重新读取</button><button type="button" class="primary" id="memorySave" disabled>保存记忆</button></div>
+<p>保存记忆无需重启。删除全部文字后保存可清空记忆。容量修改需单独点击底部的“保存并重启”。</p>
+</article></section>
 <section hidden><h1>外部工具 · MCP</h1>
 <article><div class="row"><b id="mcpCount"></b><button type="button" id="addServer">＋ 添加服务器</button></div>
 <p>最多配置 8 个 Streamable HTTP 服务器。填写设备可访问的地址，测试连接后勾选允许语音调用的工具，保存并重启生效。请只授权可信工具，工具说明和调用结果会发送给模型服务商。</p>
@@ -192,7 +199,51 @@ $('testProxy').onclick=async()=>{
  catch(e){$('proxyResult').textContent=e.message}
  finally{$('testProxy').disabled=false}
 };
+const memo=$('memoryText');
+let snapshot=null,memoryBusy=false;
+function changedMemory(){return snapshot && memo.value!==snapshot.text}
+function updateMemory(){
+ const size=new TextEncoder().encode(memo.value).length;
+ const over=snapshot && size>snapshot.capacity;
+ $('memorySize').textContent=snapshot?size+' / '+snapshot.capacity+' 字节'+(over?'（超出容量）':''):'';
+ $('memorySave').disabled=memoryBusy || !changedMemory() || over;
+ $('memoryRead').disabled=memoryBusy;
+ memo.disabled=memoryBusy || !snapshot;
+}
+async function memoryAction(action){
+ if(memoryBusy)return;
+ if(action==='read' && changedMemory() && !confirm('放弃未保存的记忆修改，重新读取设备内容？'))return;
+ if(action==='save' && !memo.value.trim() && !confirm('确认清空设备上的全部持久记忆？'))return;
+ memoryBusy=true;updateMemory();
+ const result=$('memoryResult');
+ result.textContent=action==='read'?'正在读取…':'正在保存…';
+ const payload={action,revision:config.revision};
+ if(action==='save')Object.assign(payload,{text:memo.value.trim()?memo.value:'',version:snapshot.version});
+ try{
+  snapshot=JSON.parse(await request('/memory',payload));
+  memo.value=snapshot.text;
+  snapshot.text=memo.value;
+  result.textContent=action==='read'?'已读取设备上的记忆':memo.value?'已保存，下次唤醒生效':'已清空记忆';
+ }catch(e){result.textContent=e.message}
+ finally{memoryBusy=false;updateMemory()}
+}
+memo.oninput=()=>{$('memoryResult').textContent=changedMemory()?'有未保存的修改':'';updateMemory()};
+$('memoryRead').onclick=()=>memoryAction('read');
+$('memorySave').onclick=()=>memoryAction('save');
 function fill(){
+ $('memoryPanel').hidden=!config.memory;
+ if('memory' in config && !$('memory')){
+  const label=document.createElement('label');
+  label.className='wide';
+  label.textContent='持久记忆（128–2048 字节，0 关闭）';
+  const input=document.createElement('input');
+  input.type='number';input.min=0;input.max=2048;input.id='memory';
+  label.append(input);fields.push('memory');
+  const hint=document.createElement('p');
+  hint.className='wide';
+  hint.textContent='开启后，退出时会将旧记忆和转写交给后端模型总结，可能额外计费。摘要明文保存在设备上，下次发给当前模型服务商。请等到 READY 再唤醒。开启期间暂停即时连接。关闭保留文件，USB 命令 live memory-clear 可清除。';
+  $('connect').append(label,hint);
+ }
  const proxy=config.proxy||{};
  $('proxyMode').value=proxy.mode||'off';$('proxyHost').value=proxy.host||'';
  $('proxyPort').value=proxy.port||7890;$('proxyUser').value=proxy.user||'';
@@ -237,13 +288,13 @@ async function refresh(){
   $('signal').textContent=s.ssid?s.rssi+' dBm · 信道 '+s.channel:'热点可用';
   details('net',{'设备 IP':s.ip,'分配方式':config.static?'静态 IPv4':'DHCP','子网掩码':s.mask,'默认网关':s.gateway,'主 DNS':s.dns,'备用 DNS':s.backup,'热点名称':config.ap,'热点 IP':s.apIp,'热点连接数':String(s.clients),'MAC 地址':s.mac});
   const mb=n=>(n/1048576).toFixed(1)+' MiB';
-  details('sys',{'本机时间':s.localTime||'待校时','闹钟':s.ringing?'响铃中':s.alarmCount+' 个','芯片':'ESP32-S3','运行时间':Math.floor(s.uptime/3600)+' 小时 '+Math.floor(s.uptime/60)%60+' 分 '+s.uptime%60+' 秒','会话状态':s.status,'TLS 预连接':s.tls?'已就绪':'未就绪','当前音量':s.volume+'%','内部可用内存':Math.round(s.heap/1024)+' KiB','PSRAM 可用 / 总计':mb(s.psram)+' / '+mb(s.ramTotal),'Flash':mb(s.flash),'固件版本':s.version,'构建日期':s.build,'ESP-IDF':s.idf});
+  details('sys',{'本机时间':s.localTime||'待校时','闹钟':s.ringing?'响铃中':s.alarmCount+' 个','芯片':'ESP32-S3','运行时间':Math.floor(s.uptime/3600)+' 小时 '+Math.floor(s.uptime/60)%60+' 分 '+s.uptime%60+' 秒','会话状态':s.status,...(s.memoryStatus?{'持久记忆':s.memoryStatus}:{}),'TLS 预连接':s.tls?'已就绪':'未就绪','当前音量':s.volume+'%','内部可用内存':Math.round(s.heap/1024)+' KiB','PSRAM 可用 / 总计':mb(s.psram)+' / '+mb(s.ramTotal),'Flash':mb(s.flash),'固件版本':s.version,'构建日期':s.build,'ESP-IDF':s.idf});
  }catch(e){$('summaryText').textContent='设备连接中断';$('signal').textContent='正在重试'}
  finally{polling=false}
 }
 function select(index){
  current=index;
- if(index===3)alarmAction('list');
+ if(index===3){alarmAction('list');if(config.memory && !changedMemory())memoryAction('read')}
  document.querySelectorAll('nav button').forEach((b,i)=>b.classList.toggle('active',index===i));
  document.querySelectorAll('section').forEach((s,i)=>s.hidden=index!==i);
  document.querySelector('.bar').hidden=index===0;window.scrollTo(0,0);refresh();
@@ -270,6 +321,7 @@ $('edit').onsubmit=async e=>{
   obj[id]=el.type==='checkbox'?el.checked:el.type==='number'?el.valueAsNumber:el.value;
  }
  obj.networks=Array.from($('rows').children,row=>({ssid:row.querySelector('.ssid').value,password:row.querySelector('.password').value,open:row.querySelector('.open').checked}));
+ if(memoryBusy || changedMemory())return notify('请先保存记忆或重新读取以放弃草稿，再重启设备');
  if(!confirm('保存全部设置并重启设备？网络地址更改后请重新连接。'))return;
  $('save').disabled=true;
  try{notify(await request('/save',obj));setTimeout(()=>location.reload(),8500)}
